@@ -1,30 +1,179 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-
+import 'package:near_share/core/engine/engine_models.dart';
+import 'package:near_share/core/engine/engine_providers.dart';
+import 'package:near_share/core/engine/fake_engine_repository.dart';
 import 'package:near_share/main.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
-
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
-
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+  setUp(() {
+    SharedPreferences.setMockInitialValues({
+      'device_name': 'MacBook Test',
+      'auto_accept_trusted': false,
+    });
   });
+
+  Widget buildTestApp(FakeEngineRepository fake) {
+    return ProviderScope(
+      overrides: [
+        engineRepositoryProvider.overrideWithValue(fake),
+        engineBootstrapProvider.overrideWith(
+          (ref) async => const EngineStartInfo(
+            deviceId: 'localdevice1234',
+            pubkeyHex: 'aa',
+            port: 52188,
+          ),
+        ),
+        appSettingsProvider.overrideWith(_FakeSettingsNotifier.new),
+      ],
+      child: const NearShareApp(),
+    );
+  }
+
+  testWidgets('Nearby screen shows peers and passes accessibility guidelines', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final fake = FakeEngineRepository(
+      initialPeers: const [
+        Peer(
+          id: 'peer1',
+          pubkeyHex: 'bb',
+          name: 'Pixel 9 Pro',
+          model: 'android',
+          addrs: ['192.168.1.20:52188'],
+          trusted: true,
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(buildTestApp(fake));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pixel 9 Pro'), findsOneWidget);
+    expect(find.text('Send'), findsOneWidget);
+
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    handle.dispose();
+  });
+
+  testWidgets('SAS dialog confirms code and trusts device', (tester) async {
+    final fake = FakeEngineRepository();
+    await tester.pumpWidget(buildTestApp(fake));
+    await tester.pumpAndSettle();
+
+    fake.emit(
+      const SasRequiredEvent(
+        SasPrompt(
+          sessionId: 'sas-1',
+          peerId: 'peer-x',
+          peerName: 'iPhone 16',
+          sasCode: '482 910',
+          isInitiator: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Verify security code'), findsOneWidget);
+    expect(find.text('482 910'), findsOneWidget);
+
+    await tester.tap(find.text('Codes match'));
+    await tester.pumpAndSettle();
+
+    expect(fake.sasResponses['sas-1'], (matches: true, trust: true));
+  });
+
+  testWidgets('Incoming offer sheet accepts files and navigates to Transfers', (
+    tester,
+  ) async {
+    final fake = FakeEngineRepository();
+    await tester.pumpWidget(buildTestApp(fake));
+    await tester.pumpAndSettle();
+
+    fake.emit(
+      const IncomingOfferEvent(
+        IncomingOffer(
+          transferId: 'offer-1',
+          peerId: 'peer-y',
+          peerName: 'ThinkPad',
+          files: [FileOfferItem(id: 0, name: 'slides.pdf', size: 2048 * 1024)],
+          totalBytes: 2048 * 1024,
+          peerTrusted: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('ThinkPad wants to share'), findsOneWidget);
+    expect(find.text('slides.pdf'), findsOneWidget);
+
+    await tester.tap(find.text('Accept'));
+    await tester.pumpAndSettle();
+
+    expect(fake.offerResponses['offer-1'], isTrue);
+    expect(find.text('Transfers'), findsWidgets);
+  });
+
+  testWidgets('History and Trusted Devices tabs render persisted records', (
+    tester,
+  ) async {
+    final fake = FakeEngineRepository(
+      initialHistory: const [
+        TransferRecord(
+          id: 'hist-1',
+          peerId: 'peer-1',
+          peerName: 'Studio Mac',
+          direction: 'receive',
+          status: 'completed',
+          createdAtEpochSec: 1700000000,
+          totalBytes: 5 * 1024 * 1024,
+          files: [
+            TransferFile(
+              transferId: 'hist-1',
+              fileId: 0,
+              name: 'clip.mp4',
+              size: 5 * 1024 * 1024,
+              path: '/tmp/clip.mp4',
+              bytesDone: 5 * 1024 * 1024,
+              status: 'completed',
+            ),
+          ],
+        ),
+      ],
+      initialDevices: const [
+        KnownDevice(
+          id: 'abcdef123456',
+          pubkeyHex: 'cc',
+          name: 'Studio Mac',
+          model: 'macos',
+          trusted: true,
+          lastSeenEpochSec: 1700000000,
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(buildTestApp(fake));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('History'));
+    await tester.pumpAndSettle();
+    expect(find.text('Received from Studio Mac'), findsOneWidget);
+
+    await tester.tap(find.text('Devices'));
+    await tester.pumpAndSettle();
+    expect(find.text('Studio Mac'), findsOneWidget);
+  });
+}
+
+class _FakeSettingsNotifier extends AppSettingsNotifier {
+  @override
+  Future<AppSettings> build() async => const AppSettings(
+    deviceName: 'MacBook Test',
+    autoAcceptTrusted: false,
+    downloadDir: '/tmp/NearShare',
+  );
 }
