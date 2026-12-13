@@ -1,12 +1,16 @@
 //! Core peer-to-peer engine for Near Share.
 
+pub mod discovery;
 pub mod error;
 pub mod identity;
 pub mod store;
 pub mod tls;
+pub mod transport;
 
+pub use discovery::{Advert, DiscoveredPeer, Discovery, PeerEvent};
 pub use error::{EngineError, Result};
 pub use identity::{DeviceId, Identity, extract_ed25519_pubkey};
 pub use store::{
     KnownDevice, Store, TransferDirection, TransferFileRecord, TransferRecord, TransferStatus,
 };
+pub use transport::Transport;
