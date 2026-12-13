@@ -1,0 +1,101 @@
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// QUIC Application-Layer Protocol Negotiation identifier.
+pub const ALPN: &[u8] = b"nearshare/1";
+
+/// Current wire protocol version.
+pub const PROTOCOL_VERSION: u16 = 1;
+
+/// Maximum allowed control frame payload size (1 MiB).
+pub const MAX_CONTROL_FRAME: u32 = 1 << 20;
+
+/// Length of the binary header on each file data uni-stream (`file_id: u32` + `offset: u64`).
+pub const DATA_STREAM_HEADER_LEN: usize = 12;
+
+/// Metadata describing a device on the network.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct DeviceInfo {
+    pub id: String,
+    pub name: String,
+    pub model: String,
+}
+
+/// Metadata describing a single file in a transfer offer.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct FileMeta {
+    pub id: u32,
+    pub name: String,
+    pub size: u64,
+    pub mime: Option<String>,
+}
+
+/// Structured reason for rejecting a transfer offer.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RejectReason {
+    Declined,
+    InsufficientStorage,
+    Busy,
+    Unsupported,
+}
+
+/// Structured reason for cancelling an active transfer.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CancelReason {
+    UserCancelled,
+    IoError,
+    HashMismatch,
+    ProtocolError,
+    SasMismatch,
+}
+
+/// Control messages exchanged over QUIC bi-stream 0 (CBOR encoded, length-prefixed).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum Control {
+    Hello {
+        proto: u16,
+        device: DeviceInfo,
+    },
+    SasCommit {
+        #[serde(with = "serde_bytes")]
+        hash: [u8; 32],
+    },
+    SasNonce {
+        #[serde(with = "serde_bytes")]
+        nonce: [u8; 32],
+    },
+    SasReveal {
+        #[serde(with = "serde_bytes")]
+        nonce: [u8; 32],
+    },
+    Offer {
+        transfer_id: Uuid,
+        files: Vec<FileMeta>,
+    },
+    Accept {
+        /// Pairs of `(file_id, resume_byte_offset)`.
+        offsets: Vec<(u32, u64)>,
+    },
+    Reject {
+        reason: RejectReason,
+    },
+    FileDone {
+        file_id: u32,
+        #[serde(with = "serde_bytes")]
+        blake3: [u8; 32],
+    },
+    Complete,
+    Cancel {
+        reason: CancelReason,
+    },
+}
+
+/// Header at the start of each unidirectional QUIC data stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DataStreamHeader {
+    pub file_id: u32,
+    pub offset: u64,
+}
