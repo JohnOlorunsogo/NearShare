@@ -1,0 +1,45 @@
+# Rust
+/rust/target/
+/app/rust/target/
+**/*.rs.bk
+Cargo.lock
+
+# Flutter / Dart
+.DS_Store
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+**/build/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/.metadata
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+
+# Platform build artifacts
+app/android/.gradle/
+app/android/local.properties
+app/android/captures/
+app/ios/Pods/
+app/ios/.symlinks/
+app/ios/Flutter/Flutter.framework
+app/ios/Flutter/Flutter.podspec
+app/ios/Flutter/Generated.xcconfig
+app/ios/Flutter/ephemeral/
+app/macos/Pods/
+app/macos/Flutter/ephemeral/
+app/linux/flutter/ephemeral/
+app/windows/flutter/ephemeral/
+app/rust_builder/cargokit/build_tool/.dart_tool/
+
+# Local test data
+*.db
+*.db-shm
+*.db-wal
+*.nspart
+tmp/
