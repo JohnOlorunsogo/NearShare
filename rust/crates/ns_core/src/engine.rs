@@ -724,6 +724,8 @@ async fn handle_inbound_connection(
             },
         )
         .await;
+        let _ = ctrl_send.finish();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), ctrl_send.stopped()).await;
         let _ = state.events_tx.send(EngineEvent::TransferFinished {
             transfer_id,
             status: TransferStatus::Rejected,
