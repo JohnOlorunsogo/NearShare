@@ -1,0 +1,454 @@
+use crate::frb_generated::StreamSink;
+use anyhow::{Context, Result, anyhow};
+use flutter_rust_bridge::frb;
+use ns_core::{
+    DeviceId, DiscoveredPeer, Engine, EngineConfig, EngineEvent, KnownDevice, TransferDirection,
+    TransferFileRecord, TransferRecord, TransferStatus,
+};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use tokio::sync::RwLock;
+use uuid::Uuid;
+
+static ENGINE: OnceLock<RwLock<Option<Engine>>> = OnceLock::new();
+
+fn engine_slot() -> &'static RwLock<Option<Engine>> {
+    ENGINE.get_or_init(|| RwLock::new(None))
+}
+
+async fn current_engine() -> Result<Engine> {
+    engine_slot()
+        .read()
+        .await
+        .clone()
+        .ok_or_else(|| anyhow!("Near Share engine has not been started"))
+}
+
+/// Returns the Rust core engine version string (smoke test / diagnostics).
+#[frb(sync)]
+pub fn engine_version() -> String {
+    format!("ns_core {}", env!("CARGO_PKG_VERSION"))
+}
+
+/// Information returned after successfully starting the engine.
+pub struct EngineStartResultDto {
+    pub device_id: String,
+    pub pubkey_hex: String,
+    pub port: u16,
+}
+
+/// Discovered peer DTO exposed to Dart.
+pub struct PeerDto {
+    pub id: String,
+    pub pubkey_hex: String,
+    pub name: String,
+    pub model: String,
+    pub addrs: Vec<String>,
+    pub trusted: bool,
+}
+
+impl From<DiscoveredPeer> for PeerDto {
+    fn from(p: DiscoveredPeer) -> Self {
+        Self {
+            id: p.id.0,
+            pubkey_hex: hex::encode(p.pubkey),
+            name: p.name,
+            model: p.model,
+            addrs: p.addrs.into_iter().map(|a| a.to_string()).collect(),
+            trusted: p.trusted,
+        }
+    }
+}
+
+/// File metadata DTO for offers.
+pub struct FileMetaDto {
+    pub id: u32,
+    pub name: String,
+    pub size: u64,
+    pub mime: Option<String>,
+}
+
+/// Persisted device DTO.
+pub struct KnownDeviceDto {
+    pub id: String,
+    pub pubkey_hex: String,
+    pub name: String,
+    pub model: String,
+    pub trusted: bool,
+    pub last_seen: i64,
+}
+
+impl From<KnownDevice> for KnownDeviceDto {
+    fn from(d: KnownDevice) -> Self {
+        Self {
+            id: d.id.0,
+            pubkey_hex: hex::encode(d.pubkey),
+            name: d.name,
+            model: d.model,
+            trusted: d.trusted,
+            last_seen: d.last_seen,
+        }
+    }
+}
+
+/// Persisted file record within a transfer.
+pub struct TransferFileDto {
+    pub transfer_id: String,
+    pub file_id: u32,
+    pub name: String,
+    pub size: u64,
+    pub path: String,
+    pub bytes_done: u64,
+    pub status: String,
+}
+
+impl From<TransferFileRecord> for TransferFileDto {
+    fn from(f: TransferFileRecord) -> Self {
+        Self {
+            transfer_id: f.transfer_id.to_string(),
+            file_id: f.file_id,
+            name: f.name,
+            size: f.size,
+            path: f.path,
+            bytes_done: f.bytes_done,
+            status: f.status.as_str().to_string(),
+        }
+    }
+}
+
+/// Persisted transfer history record.
+pub struct TransferRecordDto {
+    pub id: String,
+    pub peer_id: String,
+    pub peer_name: String,
+    pub direction: String,
+    pub status: String,
+    pub created_at: i64,
+    pub finished_at: Option<i64>,
+    pub total_bytes: u64,
+    pub files: Vec<TransferFileDto>,
+}
+
+impl From<TransferRecord> for TransferRecordDto {
+    fn from(r: TransferRecord) -> Self {
+        Self {
+            id: r.id.to_string(),
+            peer_id: r.peer_id.0,
+            peer_name: r.peer_name,
+            direction: match r.direction {
+                TransferDirection::Send => "send".to_string(),
+                TransferDirection::Receive => "receive".to_string(),
+            },
+            status: r.status.as_str().to_string(),
+            created_at: r.created_at,
+            finished_at: r.finished_at,
+            total_bytes: r.total_bytes,
+            files: r.files.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Event discriminator for `EngineEventDto`.
+pub enum EngineEventKind {
+    PeerFound,
+    PeerLost,
+    SasRequired,
+    IncomingOffer,
+    TransferProgress,
+    TransferFinished,
+}
+
+/// High-level events pushed from Rust to Dart via `StreamSink` (flat DTO; no Freezed codegen needed).
+pub struct EngineEventDto {
+    pub kind: EngineEventKind,
+    pub peer: Option<PeerDto>,
+    pub peer_id: Option<String>,
+    pub peer_name: Option<String>,
+    pub session_id: Option<String>,
+    pub sas_code: Option<String>,
+    pub is_initiator: Option<bool>,
+    pub transfer_id: Option<String>,
+    pub files: Vec<FileMetaDto>,
+    pub total_bytes: u64,
+    pub bytes_done: u64,
+    pub files_done: u32,
+    pub total_files: u32,
+    pub speed_bps: u64,
+    pub peer_trusted: bool,
+    pub status: Option<String>,
+    pub error: Option<String>,
+}
+
+impl EngineEventDto {
+    fn empty(kind: EngineEventKind) -> Self {
+        Self {
+            kind,
+            peer: None,
+            peer_id: None,
+            peer_name: None,
+            session_id: None,
+            sas_code: None,
+            is_initiator: None,
+            transfer_id: None,
+            files: Vec::new(),
+            total_bytes: 0,
+            bytes_done: 0,
+            files_done: 0,
+            total_files: 0,
+            speed_bps: 0,
+            peer_trusted: false,
+            status: None,
+            error: None,
+        }
+    }
+}
+
+fn map_event(ev: EngineEvent) -> EngineEventDto {
+    match ev {
+        EngineEvent::PeerFound(peer) => {
+            let mut dto = EngineEventDto::empty(EngineEventKind::PeerFound);
+            dto.peer_id = Some(peer.id.0.clone());
+            dto.peer = Some(peer.into());
+            dto
+        }
+        EngineEvent::PeerLost(id) => {
+            let mut dto = EngineEventDto::empty(EngineEventKind::PeerLost);
+            dto.peer_id = Some(id.0);
+            dto
+        }
+        EngineEvent::SasRequired {
+            session_id,
+            peer_id,
+            peer_name,
+            sas_code,
+            is_initiator,
+        } => {
+            let mut dto = EngineEventDto::empty(EngineEventKind::SasRequired);
+            dto.session_id = Some(session_id.to_string());
+            dto.peer_id = Some(peer_id.0);
+            dto.peer_name = Some(peer_name);
+            dto.sas_code = Some(sas_code);
+            dto.is_initiator = Some(is_initiator);
+            dto
+        }
+        EngineEvent::IncomingOffer {
+            transfer_id,
+            peer_id,
+            peer_name,
+            files,
+            total_bytes,
+            peer_trusted,
+        } => {
+            let mut dto = EngineEventDto::empty(EngineEventKind::IncomingOffer);
+            dto.transfer_id = Some(transfer_id.to_string());
+            dto.peer_id = Some(peer_id.0);
+            dto.peer_name = Some(peer_name);
+            dto.files = files
+                .into_iter()
+                .map(|f| FileMetaDto {
+                    id: f.id,
+                    name: f.name,
+                    size: f.size,
+                    mime: f.mime,
+                })
+                .collect();
+            dto.total_bytes = total_bytes;
+            dto.peer_trusted = peer_trusted;
+            dto
+        }
+        EngineEvent::TransferProgress {
+            transfer_id,
+            bytes_done,
+            total_bytes,
+            files_done,
+            total_files,
+            speed_bps,
+        } => {
+            let mut dto = EngineEventDto::empty(EngineEventKind::TransferProgress);
+            dto.transfer_id = Some(transfer_id.to_string());
+            dto.bytes_done = bytes_done;
+            dto.total_bytes = total_bytes;
+            dto.files_done = files_done;
+            dto.total_files = total_files;
+            dto.speed_bps = speed_bps;
+            dto
+        }
+        EngineEvent::TransferFinished {
+            transfer_id,
+            status,
+            error,
+        } => {
+            let mut dto = EngineEventDto::empty(EngineEventKind::TransferFinished);
+            dto.transfer_id = Some(transfer_id.to_string());
+            dto.status = Some(status_str(status));
+            dto.error = error;
+            dto
+        }
+    }
+}
+
+fn status_str(s: TransferStatus) -> String {
+    s.as_str().to_string()
+}
+
+/// Start the global Near Share engine with host-provided Ed25519 seed and directories.
+pub async fn start_engine(
+    seed: Vec<u8>,
+    device_name: String,
+    device_model: String,
+    data_dir: String,
+    download_dir: String,
+    enable_mdns: bool,
+    auto_accept_trusted: bool,
+) -> Result<EngineStartResultDto> {
+    let seed_arr: [u8; 32] = seed
+        .try_into()
+        .map_err(|_| anyhow!("identity seed must be exactly 32 bytes"))?;
+
+    let mut slot = engine_slot().write().await;
+    if let Some(existing) = slot.take() {
+        existing.shutdown().await;
+    }
+
+    let engine = Engine::start(EngineConfig {
+        seed: seed_arr,
+        device_name,
+        device_model,
+        data_dir: PathBuf::from(data_dir),
+        download_dir: PathBuf::from(download_dir),
+        enable_mdns,
+        auto_accept_trusted,
+        bind_port: 0,
+    })
+    .await?;
+
+    let info = EngineStartResultDto {
+        device_id: engine.device_id().to_string(),
+        pubkey_hex: hex::encode(engine.public_key_bytes()),
+        port: engine.local_port(),
+    };
+    *slot = Some(engine);
+    Ok(info)
+}
+
+/// Stream live engine events to Dart.
+pub async fn subscribe_events(sink: StreamSink<EngineEventDto>) -> Result<()> {
+    let engine = current_engine().await?;
+    let mut rx = engine.subscribe();
+    tokio::spawn(async move {
+        while let Ok(ev) = rx.recv().await {
+            if sink.add(map_event(ev)).is_err() {
+                break;
+            }
+        }
+    });
+    Ok(())
+}
+
+pub async fn nearby_peers() -> Result<Vec<PeerDto>> {
+    let engine = current_engine().await?;
+    Ok(engine
+        .nearby_peers()
+        .await
+        .into_iter()
+        .map(Into::into)
+        .collect())
+}
+
+pub async fn send_files(peer_id: String, file_paths: Vec<String>) -> Result<String> {
+    let engine = current_engine().await?;
+    let paths = file_paths.into_iter().map(PathBuf::from).collect();
+    let tid = engine.send(DeviceId(peer_id), paths).await?;
+    Ok(tid.to_string())
+}
+
+pub async fn confirm_sas(session_id: String, matches: bool, trust: bool) -> Result<()> {
+    let engine = current_engine().await?;
+    let id = Uuid::parse_str(&session_id).context("invalid session_id UUID")?;
+    engine.confirm_sas(id, matches, trust).await?;
+    Ok(())
+}
+
+pub async fn respond_offer(transfer_id: String, accept: bool) -> Result<()> {
+    let engine = current_engine().await?;
+    let id = Uuid::parse_str(&transfer_id).context("invalid transfer_id UUID")?;
+    engine.respond_offer(id, accept).await?;
+    Ok(())
+}
+
+pub async fn cancel_transfer(transfer_id: String) -> Result<()> {
+    let engine = current_engine().await?;
+    let id = Uuid::parse_str(&transfer_id).context("invalid transfer_id UUID")?;
+    engine.cancel(id).await?;
+    Ok(())
+}
+
+pub async fn get_history(limit: u32) -> Result<Vec<TransferRecordDto>> {
+    let engine = current_engine().await?;
+    Ok(engine.history(limit)?.into_iter().map(Into::into).collect())
+}
+
+pub async fn get_devices() -> Result<Vec<KnownDeviceDto>> {
+    let engine = current_engine().await?;
+    Ok(engine.devices()?.into_iter().map(Into::into).collect())
+}
+
+pub async fn set_trusted(device_id: String, trusted: bool) -> Result<()> {
+    let engine = current_engine().await?;
+    engine.set_trusted(&DeviceId(device_id), trusted).await?;
+    Ok(())
+}
+
+pub async fn set_device_name(name: String) -> Result<()> {
+    let engine = current_engine().await?;
+    engine.set_device_name(name).await;
+    Ok(())
+}
+
+pub async fn set_auto_accept_trusted(enabled: bool) -> Result<()> {
+    let engine = current_engine().await?;
+    engine.set_auto_accept_trusted(enabled).await;
+    Ok(())
+}
+
+/// Push a peer discovered by a native platform shim (e.g., iOS Bonjour `NWBrowser`).
+pub async fn push_external_peer(
+    id: String,
+    pubkey_hex: String,
+    name: String,
+    model: String,
+    addrs: Vec<String>,
+) -> Result<()> {
+    let engine = current_engine().await?;
+    let key_vec = hex::decode(&pubkey_hex).context("invalid pubkey hex")?;
+    let pubkey: [u8; 32] = key_vec
+        .try_into()
+        .map_err(|_| anyhow!("pubkey must be 32 bytes"))?;
+    let parsed_addrs: Vec<SocketAddr> = addrs
+        .into_iter()
+        .filter_map(|s| s.parse().ok())
+        .collect();
+    engine.push_external_peer(DiscoveredPeer {
+        id: DeviceId(id),
+        pubkey,
+        name,
+        model,
+        addrs: parsed_addrs,
+        trusted: false,
+    });
+    Ok(())
+}
+
+pub async fn remove_external_peer(peer_id: String) -> Result<()> {
+    let engine = current_engine().await?;
+    engine.remove_external_peer(DeviceId(peer_id));
+    Ok(())
+}
+
+pub async fn shutdown_engine() -> Result<()> {
+    if let Some(engine) = engine_slot().write().await.take() {
+        engine.shutdown().await;
+    }
+    Ok(())
+}
