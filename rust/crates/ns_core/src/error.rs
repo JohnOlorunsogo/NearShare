@@ -1,0 +1,56 @@
+use ns_proto::CodecError;
+use thiserror::Error;
+
+/// Unified error type for the Near Share core engine.
+#[derive(Debug, Error)]
+pub enum EngineError {
+    #[error("invalid identity seed or key: {0}")]
+    Identity(String),
+
+    #[error("TLS configuration or certificate error: {0}")]
+    Tls(String),
+
+    #[error("peer public key mismatch (expected {expected}, got {actual})")]
+    PeerKeyMismatch { expected: String, actual: String },
+
+    #[error("peer not found: {0}")]
+    PeerNotFound(String),
+
+    #[error("transfer not found: {0}")]
+    TransferNotFound(String),
+
+    #[error("protocol framing error: {0}")]
+    Codec(#[from] CodecError),
+
+    #[error("protocol error: {0}")]
+    Protocol(String),
+
+    #[error("SAS verification failed or rejected")]
+    SasRejected,
+
+    #[error("transfer rejected by peer: {0:?}")]
+    Rejected(ns_proto::RejectReason),
+
+    #[error("transfer cancelled: {0:?}")]
+    Cancelled(ns_proto::CancelReason),
+
+    #[error("insufficient storage: need {needed} bytes, available {available} bytes")]
+    InsufficientStorage { needed: u64, available: u64 },
+
+    #[error("hash verification failed for file {file_id}")]
+    HashMismatch { file_id: u32 },
+
+    #[error("network transport error: {0}")]
+    Transport(String),
+
+    #[error("discovery error: {0}")]
+    Discovery(String),
+
+    #[error("database error: {0}")]
+    Database(#[from] rusqlite::Error),
+
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+pub type Result<T> = std::result::Result<T, EngineError>;
