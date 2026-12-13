@@ -1,0 +1,16 @@
+[package]
+name = "ns_cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ns_core = { path = "../ns_core" }
+ns_proto = { path = "../ns_proto" }
+anyhow.workspace = true
+clap.workspace = true
+futures.workspace = true
+rand.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
