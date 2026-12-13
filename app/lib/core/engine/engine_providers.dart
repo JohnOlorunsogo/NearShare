@@ -221,27 +221,32 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
       ):
         final next = Map<String, ActiveTransfer>.from(state.activeTransfers);
         final prev = next[transferId];
-        next[transferId] = (prev ??
-                ActiveTransfer(
-                  transferId: transferId,
-                  peerName: 'Peer',
-                  bytesDone: 0,
+        next[transferId] =
+            (prev ??
+                    ActiveTransfer(
+                      transferId: transferId,
+                      peerName: 'Peer',
+                      bytesDone: 0,
+                      totalBytes: totalBytes,
+                      filesDone: 0,
+                      totalFiles: totalFiles,
+                      speedBps: 0,
+                      status: 'in_progress',
+                    ))
+                .copyWith(
+                  bytesDone: bytesDone,
                   totalBytes: totalBytes,
-                  filesDone: 0,
+                  filesDone: filesDone,
                   totalFiles: totalFiles,
-                  speedBps: 0,
+                  speedBps: speedBps,
                   status: 'in_progress',
-                ))
-            .copyWith(
-              bytesDone: bytesDone,
-              totalBytes: totalBytes,
-              filesDone: filesDone,
-              totalFiles: totalFiles,
-              speedBps: speedBps,
-              status: 'in_progress',
-            );
+                );
         state = state.copyWith(activeTransfers: next);
-      case TransferFinishedEvent(:final transferId, :final status, :final error):
+      case TransferFinishedEvent(
+        :final transferId,
+        :final status,
+        :final error,
+      ):
         final next = Map<String, ActiveTransfer>.from(state.activeTransfers);
         final prev = next[transferId];
         if (prev != null) {
@@ -277,7 +282,11 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
     state = state.copyWith(pendingSas: () => null);
     await ref
         .read(engineRepositoryProvider)
-        .confirmSas(sessionId: prompt.sessionId, matches: matches, trust: trust);
+        .confirmSas(
+          sessionId: prompt.sessionId,
+          matches: matches,
+          trust: trust,
+        );
     if (trust) {
       ref.invalidate(knownDevicesProvider);
     }

@@ -59,11 +59,7 @@ class RustEngineRepository implements EngineRepository {
     required bool matches,
     required bool trust,
   }) {
-    return frb.confirmSas(
-      sessionId: sessionId,
-      matches: matches,
-      trust: trust,
-    );
+    return frb.confirmSas(sessionId: sessionId, matches: matches, trust: trust);
   }
 
   @override
@@ -92,10 +88,7 @@ class RustEngineRepository implements EngineRepository {
   }
 
   @override
-  Future<void> setTrusted({
-    required String deviceId,
-    required bool trusted,
-  }) {
+  Future<void> setTrusted({required String deviceId, required bool trusted}) {
     return frb.setTrusted(deviceId: deviceId, trusted: trusted);
   }
 

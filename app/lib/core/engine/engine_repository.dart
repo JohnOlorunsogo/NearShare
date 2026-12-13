@@ -32,10 +32,7 @@ abstract class EngineRepository {
     required bool trust,
   });
 
-  Future<void> respondOffer({
-    required String transferId,
-    required bool accept,
-  });
+  Future<void> respondOffer({required String transferId, required bool accept});
 
   Future<void> cancelTransfer(String transferId);
 
@@ -43,10 +40,7 @@ abstract class EngineRepository {
 
   Future<List<KnownDevice>> getDevices();
 
-  Future<void> setTrusted({
-    required String deviceId,
-    required bool trusted,
-  });
+  Future<void> setTrusted({required String deviceId, required bool trusted});
 
   Future<void> setDeviceName(String name);
 

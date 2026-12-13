@@ -43,7 +43,8 @@ class FakeEngineRepository implements EngineRepository {
     this.autoAcceptTrusted = autoAcceptTrusted;
     return const EngineStartInfo(
       deviceId: 'fake0000device',
-      pubkeyHex: '0000000000000000000000000000000000000000000000000000000000000000',
+      pubkeyHex:
+          '0000000000000000000000000000000000000000000000000000000000000000',
       port: 52188,
     );
   }

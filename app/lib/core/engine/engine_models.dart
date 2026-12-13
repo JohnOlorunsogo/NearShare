@@ -192,7 +192,8 @@ class ActiveTransfer {
   final String status;
   final String? error;
 
-  double get fraction => totalBytes > 0 ? (bytesDone / totalBytes).clamp(0, 1) : 1;
+  double get fraction =>
+      totalBytes > 0 ? (bytesDone / totalBytes).clamp(0, 1) : 1;
 
   bool get isTerminal =>
       status == 'completed' ||
