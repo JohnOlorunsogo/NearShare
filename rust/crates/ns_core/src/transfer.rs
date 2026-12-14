@@ -27,6 +27,8 @@ const MAX_PARALLEL_FILES: usize = 4;
 const CHECKPOINT_INTERVAL_BYTES: u64 = 8 * 1024 * 1024;
 /// Minimum interval between progress UI events.
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
+/// 15% duty-cycle pacing delay inserted per chunk when thermal throttling (> 42°C) is active.
+const THERMAL_PACING_DELAY: Duration = Duration::from_millis(3);
 
 /// Progress snapshot emitted periodically during an active transfer.
 #[derive(Debug, Clone)]
@@ -242,6 +244,7 @@ pub async fn run_sender<F>(
     files: Vec<(FileMeta, ResolvedSendFile)>,
     store: Store,
     cancel: CancelToken,
+    thermal_throttled: Arc<AtomicBool>,
     on_progress: F,
 ) -> Result<()>
 where
@@ -380,6 +383,7 @@ where
         let cancel = cancel.clone();
         let bytes_done = bytes_done.clone();
         let files_done = files_done.clone();
+        let thermal_throttled = thermal_throttled.clone();
 
         handles.push(tokio::spawn(async move {
             let _permit = permit;
@@ -392,6 +396,7 @@ where
                 offset,
                 &bytes_done,
                 &cancel,
+                &thermal_throttled,
             )
             .await;
             match res {
@@ -499,6 +504,7 @@ async fn send_single_file(
     offset: u64,
     total_bytes_done: &Arc<AtomicU64>,
     cancel: &CancelToken,
+    thermal_throttled: &Arc<AtomicBool>,
 ) -> Result<[u8; 32]> {
     let mut file = source.open_async().await?;
     let mut hasher = blake3::Hasher::new();
@@ -551,6 +557,9 @@ async fn send_single_file(
             .await
             .map_err(|e| EngineError::Transport(format!("write data chunk: {e}")))?;
         total_bytes_done.fetch_add(n as u64, Ordering::Relaxed);
+        if thermal_throttled.load(Ordering::Relaxed) {
+            tokio::time::sleep(THERMAL_PACING_DELAY).await;
+        }
     }
 
     uni.finish()
@@ -594,6 +603,7 @@ pub async fn run_receiver<F>(
     download_dir: PathBuf,
     store: Store,
     cancel: CancelToken,
+    thermal_throttled: Arc<AtomicBool>,
     on_progress: F,
 ) -> Result<()>
 where
@@ -741,6 +751,7 @@ where
         let store = store.clone();
         let bytes_done = bytes_done.clone();
         let cancel = cancel.clone();
+        let thermal_throttled = thermal_throttled.clone();
         tokio::spawn(async move {
             loop {
                 let uni = tokio::select! {
@@ -754,6 +765,7 @@ where
                 let store = store.clone();
                 let bytes_done = bytes_done.clone();
                 let cancel = cancel.clone();
+                let thermal_throttled = thermal_throttled.clone();
                 tokio::spawn(async move {
                     if let Err(e) = receive_single_stream(
                         uni,
@@ -762,6 +774,7 @@ where
                         &store,
                         &bytes_done,
                         &cancel,
+                        &thermal_throttled,
                     )
                     .await
                     {
@@ -905,6 +918,7 @@ async fn receive_single_stream(
     store: &Store,
     total_bytes_done: &Arc<AtomicU64>,
     cancel: &CancelToken,
+    thermal_throttled: &Arc<AtomicBool>,
 ) -> Result<()> {
     let mut hdr_bytes = [0u8; DATA_STREAM_HEADER_LEN];
     uni.read_exact(&mut hdr_bytes)
@@ -973,6 +987,9 @@ async fn receive_single_stream(
                     file_bytes += n as u64;
                     since_checkpoint += n as u64;
                     total_bytes_done.fetch_add(n as u64, Ordering::Relaxed);
+                    if thermal_throttled.load(Ordering::Relaxed) {
+                        tokio::time::sleep(THERMAL_PACING_DELAY).await;
+                    }
 
                     if since_checkpoint >= CHECKPOINT_INTERVAL_BYTES {
                         file.flush().await?;

@@ -17,14 +17,16 @@ use crate::transport::{Transport, recv_control, send_control};
 use futures::StreamExt;
 use ns_proto::{
     CancelReason, Control, DeviceInfo, FileMeta, HotspotCredentials, PROTOCOL_VERSION,
-    PairingPayload, RejectReason, commit, decode_pairing_uri, encode_pairing_uri, encode_wifi_qr,
-    format_sas_code, normalize_pin, render_qr_matrix, sas_code, verify_commit,
+    PairingPayload, RejectReason, commit, decode_bootstrap_cbor, decode_pairing_uri,
+    encode_bootstrap_cbor, encode_pairing_uri, encode_wifi_qr, format_sas_code, normalize_pin,
+    render_qr_matrix, sas_code, verify_commit,
 };
 use rand::RngCore;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{Mutex, broadcast, oneshot};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -107,6 +109,7 @@ struct SharedState {
     pending_offers: Mutex<HashMap<Uuid, oneshot::Sender<bool>>>,
     active_cancels: Mutex<HashMap<Uuid, CancelToken>>,
     active_pin: Mutex<Option<ActivePinSession>>,
+    thermal_throttled: Arc<AtomicBool>,
 }
 
 /// Main Near Share engine handle. Thread-safe and cloneable.
@@ -168,6 +171,7 @@ impl Engine {
             pending_offers: Mutex::new(HashMap::new()),
             active_cancels: Mutex::new(HashMap::new()),
             active_pin: Mutex::new(None),
+            thermal_throttled: Arc::new(AtomicBool::new(false)),
         });
 
         let engine = Self { state };
@@ -470,15 +474,71 @@ impl Engine {
         Ok(self.pair_from_qr_detailed(uri, trust).await?.peer)
     }
 
+    /// Update battery temperature (°C) from OS telemetry. Enables 15% backpressure
+    /// pacing above 42.0°C and releases it once cooled below 39.0°C (hysteresis).
+    pub fn set_battery_temp_celsius(&self, temp_c: f32) -> bool {
+        let was = self.state.thermal_throttled.load(Ordering::Relaxed);
+        let next = if temp_c > 42.0 {
+            true
+        } else if temp_c < 39.0 {
+            false
+        } else {
+            was
+        };
+        self.state.thermal_throttled.store(next, Ordering::Relaxed);
+        next
+    }
+
+    pub fn is_thermal_throttled(&self) -> bool {
+        self.state.thermal_throttled.load(Ordering::Relaxed)
+    }
+
+    /// Encode this device's compact CBOR proximity bootstrap payload for BLE GATT
+    /// characteristic reads and Android NFC HCE responses.
+    pub async fn encode_proximity_bootstrap(&self, ttl_secs: u64) -> Result<Vec<u8>> {
+        let addrs = local_lan_addrs(self.local_port());
+        let payload = PairingPayload {
+            version: 1,
+            device_id: self.device_id().to_string(),
+            pubkey: self.public_key_bytes(),
+            name: self.state.device_name.lock().await.clone(),
+            model: self.state.device_model.clone(),
+            addrs,
+            expires_at: unix_now() + ttl_secs as i64,
+            hotspot: None,
+        };
+        encode_bootstrap_cbor(&payload).map_err(|e| EngineError::Pairing(e.to_string()))
+    }
+
+    /// Decode and validate a compact CBOR bootstrap payload received over BLE GATT
+    /// or NFC tap, pinning the peer and adding it to Nearby immediately.
+    pub async fn ingest_proximity_bootstrap(
+        &self,
+        cbor: &[u8],
+        trust: bool,
+    ) -> Result<QrPairOutcome> {
+        let payload = decode_bootstrap_cbor(cbor, unix_now())
+            .map_err(|e| EngineError::Pairing(e.to_string()))?;
+        self.ingest_pairing_payload(payload, trust).await
+    }
+
     /// Parse a QR pairing URI and also return any embedded hotspot credentials
     /// so the caller can programmatically join the peer's Wi-Fi hotspot.
     pub async fn pair_from_qr_detailed(&self, uri: &str, trust: bool) -> Result<QrPairOutcome> {
         let payload = decode_pairing_uri(uri, unix_now())
             .map_err(|e| EngineError::Pairing(e.to_string()))?;
+        self.ingest_pairing_payload(payload, trust).await
+    }
+
+    async fn ingest_pairing_payload(
+        &self,
+        payload: PairingPayload,
+        trust: bool,
+    ) -> Result<QrPairOutcome> {
         let peer_id = DeviceId::from_pubkey(&payload.pubkey);
         if peer_id.as_str() != payload.device_id {
             return Err(EngineError::Pairing(
-                "QR payload device_id does not match public key".into(),
+                "pairing payload device_id does not match public key".into(),
             ));
         }
         let addrs: Vec<SocketAddr> = payload
@@ -488,7 +548,7 @@ impl Engine {
             .collect();
         if addrs.is_empty() {
             return Err(EngineError::Pairing(
-                "QR payload contains no valid socket addresses".into(),
+                "pairing payload contains no valid socket addresses".into(),
             ));
         }
 
@@ -806,6 +866,7 @@ async fn run_outbound_session(
         files,
         state.store.clone(),
         cancel,
+        state.thermal_throttled.clone(),
         move |p| {
             let _ = events_tx.send(EngineEvent::TransferProgress {
                 transfer_id: p.transfer_id,
@@ -1079,6 +1140,7 @@ async fn handle_inbound_connection(
         download_dir,
         state.store.clone(),
         cancel,
+        state.thermal_throttled.clone(),
         move |p| {
             let _ = events_tx.send(EngineEvent::TransferProgress {
                 transfer_id: p.transfer_id,
