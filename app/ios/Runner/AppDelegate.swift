@@ -1,3 +1,5 @@
+import CoreBluetooth
+import CoreNFC
 import Darwin
 import Flutter
 import NetworkExtension
@@ -6,6 +8,7 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var bonjourShim: BonjourShim?
+  private var proximityShim: IosProximityShim?
   private var joinedSsid: String?
 
   override func application(
@@ -94,6 +97,16 @@ import UIKit
       default:
         result(FlutterMethodNotImplemented)
       }
+    }
+
+    let proximityChannel = FlutterMethodChannel(
+      name: "dev.nearshare.app/proximity",
+      binaryMessenger: messenger
+    )
+    let prox = IosProximityShim(channel: proximityChannel)
+    self.proximityShim = prox
+    proximityChannel.setMethodCallHandler { call, result in
+      prox.handle(call: call, result: result)
     }
   }
 }
@@ -224,5 +237,233 @@ private final class BonjourShim: NSObject, NetServiceBrowserDelegate, NetService
       }
     }
     return result
+  }
+}
+
+/// Phase 4 iOS proximity & thermal telemetry shim:
+/// - Foreground CoreBluetooth peripheral (custom 128-bit service UUID + CBOR GATT characteristic)
+/// - 30-second bounded CoreBluetooth central scanner with RSSI threshold
+/// - CoreNFC NDEF reader (iOS cannot emulate third-party HCE tags)
+/// - `ProcessInfo.thermalState` notifications mapped to Rust's 42°C thermal guardrail
+private final class IosProximityShim: NSObject,
+  CBPeripheralManagerDelegate,
+  CBCentralManagerDelegate,
+  CBPeripheralDelegate,
+  NFCNDEFReaderSessionDelegate
+{
+  private let channel: FlutterMethodChannel
+  private var serviceUuid = CBUUID(string: "7e4f0001-8c2d-4a91-b3f0-9a1c5e2b7d01")
+  private var charUuid = CBUUID(string: "7e4f0002-8c2d-4a91-b3f0-9a1c5e2b7d01")
+  private var rssiThreshold: Int = -65
+  private var bootstrapData = Data()
+
+  private var peripheralManager: CBPeripheralManager?
+  private var centralManager: CBCentralManager?
+  private var activePeripherals: [UUID: CBPeripheral] = [:]
+  private var seenIds: Set<UUID> = []
+  private var stopTimer: Timer?
+  private var nfcSession: NFCNDEFReaderSession?
+
+  init(channel: FlutterMethodChannel) {
+    self.channel = channel
+    super.init()
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(onThermalStateChanged),
+      name: ProcessInfo.thermalStateDidChangeNotification,
+      object: nil
+    )
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+  }
+
+  @objc private func onThermalStateChanged() {
+    let tempC: Double
+    switch ProcessInfo.processInfo.thermalState {
+    case .serious, .critical:
+      tempC = 43.5
+    default:
+      tempC = 35.0
+    }
+    DispatchQueue.main.async {
+      self.channel.invokeMethod("onBatteryTempChanged", arguments: ["tempC": tempC])
+    }
+  }
+
+  func handle(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "capabilities":
+      result([
+        "supportsBle": true,
+        "supportsNfcRead": NFCNDEFReaderSession.readingAvailable,
+        "supportsNfcHce": false,
+      ])
+    case "updateBootstrapPayload":
+      if let args = call.arguments as? [String: Any],
+        let typed = args["cbor"] as? FlutterStandardTypedData
+      {
+        bootstrapData = typed.data
+      }
+      result(nil)
+    case "startBleProximity":
+      if let args = call.arguments as? [String: Any] {
+        if let s = args["serviceUuid"] as? String { serviceUuid = CBUUID(string: s) }
+        if let c = args["charUuid"] as? String { charUuid = CBUUID(string: c) }
+        if let r = args["rssiThreshold"] as? Int { rssiThreshold = r }
+        let timeout = args["timeoutSecs"] as? Int ?? 30
+        startBle(timeoutSecs: timeout)
+      }
+      result(nil)
+    case "stopBleProximity":
+      stopBle()
+      result(nil)
+    case "startNfcRead":
+      guard NFCNDEFReaderSession.readingAvailable else {
+        result(FlutterError(code: "NFC_OFF", message: "NFC reading unavailable", details: nil))
+        return
+      }
+      let session = NFCNDEFReaderSession(delegate: self, queue: nil, invalidateAfterFirstRead: true)
+      session.alertMessage = "Hold your iPhone near an Android device or Near Share tag."
+      session.begin()
+      nfcSession = session
+      result(nil)
+    case "stopNfcRead":
+      nfcSession?.invalidate()
+      nfcSession = nil
+      result(nil)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func startBle(timeoutSecs: Int) {
+    stopBle()
+    seenIds.removeAll()
+    peripheralManager = CBPeripheralManager(delegate: self, queue: nil)
+    centralManager = CBCentralManager(delegate: self, queue: nil)
+    stopTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(timeoutSecs), repeats: false) {
+      [weak self] _ in
+      self?.stopBle()
+      self?.channel.invokeMethod("onBleScanStopped", arguments: nil)
+    }
+  }
+
+  private func stopBle() {
+    stopTimer?.invalidate()
+    stopTimer = nil
+    centralManager?.stopScan()
+    for p in activePeripherals.values {
+      centralManager?.cancelPeripheralConnection(p)
+    }
+    activePeripherals.removeAll()
+    peripheralManager?.stopAdvertising()
+    peripheralManager?.removeAllServices()
+    centralManager = nil
+    peripheralManager = nil
+  }
+
+  func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
+    guard peripheral.state == .poweredOn else { return }
+    let ch = CBMutableCharacteristic(
+      type: charUuid,
+      properties: [.read],
+      value: nil,
+      permissions: [.readable]
+    )
+    let svc = CBMutableService(type: serviceUuid, primary: true)
+    svc.characteristics = [ch]
+    peripheral.add(svc)
+    // iOS only allows ServiceUUIDs + LocalName in foreground advertisements.
+    peripheral.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [serviceUuid]])
+  }
+
+  func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveRead request: CBATTRequest) {
+    if request.characteristic.uuid == charUuid && request.offset <= bootstrapData.count {
+      request.value = bootstrapData.subdata(in: request.offset..<bootstrapData.count)
+      peripheral.respond(to: request, withResult: .success)
+    } else {
+      peripheral.respond(to: request, withResult: .invalidOffset)
+    }
+  }
+
+  func centralManagerDidUpdateState(_ central: CBCentralManager) {
+    guard central.state == .poweredOn else { return }
+    central.scanForPeripherals(withServices: [serviceUuid], options: nil)
+  }
+
+  func centralManager(
+    _ central: CBCentralManager,
+    didDiscover peripheral: CBPeripheral,
+    advertisementData: [String: Any],
+    rssi RSSI: NSNumber
+  ) {
+    guard RSSI.intValue >= rssiThreshold else { return }
+    guard seenIds.insert(peripheral.identifier).inserted else { return }
+    activePeripherals[peripheral.identifier] = peripheral
+    peripheral.delegate = self
+    central.connect(peripheral, options: nil)
+  }
+
+  func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+    peripheral.discoverServices([serviceUuid])
+  }
+
+  func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+    guard let svc = peripheral.services?.first(where: { $0.uuid == serviceUuid }) else {
+      centralManager?.cancelPeripheralConnection(peripheral)
+      return
+    }
+    peripheral.discoverCharacteristics([charUuid], for: svc)
+  }
+
+  func peripheral(
+    _ peripheral: CBPeripheral,
+    didDiscoverCharacteristicsFor service: CBService,
+    error: Error?
+  ) {
+    guard let ch = service.characteristics?.first(where: { $0.uuid == charUuid }) else {
+      centralManager?.cancelPeripheralConnection(peripheral)
+      return
+    }
+    peripheral.readValue(for: ch)
+  }
+
+  func peripheral(
+    _ peripheral: CBPeripheral,
+    didUpdateValueFor characteristic: CBCharacteristic,
+    error: Error?
+  ) {
+    if let data = characteristic.value, !data.isEmpty {
+      DispatchQueue.main.async {
+        self.channel.invokeMethod(
+          "onBootstrapReceived",
+          arguments: ["cbor": FlutterStandardTypedData(bytes: data), "source": "ble"]
+        )
+      }
+    }
+    centralManager?.cancelPeripheralConnection(peripheral)
+  }
+
+  func readerSession(_ session: NFCNDEFReaderSession, didInvalidateWithError error: Error) {
+    nfcSession = nil
+  }
+
+  func readerSession(_ session: NFCNDEFReaderSession, didDetectNDEFs messages: [NFCNDEFMessage]) {
+    for msg in messages {
+      for record in msg.records {
+        if String(data: record.type, encoding: .utf8) == "application/vnd.nearshare.pair" {
+          let payload = record.payload
+          DispatchQueue.main.async {
+            self.channel.invokeMethod(
+              "onBootstrapReceived",
+              arguments: ["cbor": FlutterStandardTypedData(bytes: payload), "source": "nfc"]
+            )
+          }
+          return
+        }
+      }
+    }
   }
 }

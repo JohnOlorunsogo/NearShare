@@ -36,6 +36,10 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Near Share uses Bluetooth Low Energy to discover nearby devices for fast local file transfers.</string>
+	<key>NFCReaderUsageDescription</key>
+	<string>Near Share reads NFC tap-to-pair tags to bootstrap direct local file transfers.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
