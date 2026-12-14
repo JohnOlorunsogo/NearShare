@@ -56,6 +56,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EngineStartResultDto dco_decode_engine_start_result_dto(dynamic raw);
 
   @protected
+  FdItemDto dco_decode_fd_item_dto(dynamic raw);
+
+  @protected
   FileMetaDto dco_decode_file_meta_dto(dynamic raw);
 
   @protected
@@ -69,6 +72,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<bool> dco_decode_list_bool(dynamic raw);
+
+  @protected
+  List<FdItemDto> dco_decode_list_fd_item_dto(dynamic raw);
 
   @protected
   List<FileMetaDto> dco_decode_list_file_meta_dto(dynamic raw);
@@ -104,7 +113,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PeerDto? dco_decode_opt_box_autoadd_peer_dto(dynamic raw);
 
   @protected
+  PairingQrDto dco_decode_pairing_qr_dto(dynamic raw);
+
+  @protected
   PeerDto dco_decode_peer_dto(dynamic raw);
+
+  @protected
+  PinPairingDto dco_decode_pin_pairing_dto(dynamic raw);
 
   @protected
   TransferFileDto dco_decode_transfer_file_dto(dynamic raw);
@@ -162,6 +177,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FdItemDto sse_decode_fd_item_dto(SseDeserializer deserializer);
+
+  @protected
   FileMetaDto sse_decode_file_meta_dto(SseDeserializer deserializer);
 
   @protected
@@ -175,6 +193,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<bool> sse_decode_list_bool(SseDeserializer deserializer);
+
+  @protected
+  List<FdItemDto> sse_decode_list_fd_item_dto(SseDeserializer deserializer);
 
   @protected
   List<FileMetaDto> sse_decode_list_file_meta_dto(SseDeserializer deserializer);
@@ -216,7 +240,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PeerDto? sse_decode_opt_box_autoadd_peer_dto(SseDeserializer deserializer);
 
   @protected
+  PairingQrDto sse_decode_pairing_qr_dto(SseDeserializer deserializer);
+
+  @protected
   PeerDto sse_decode_peer_dto(SseDeserializer deserializer);
+
+  @protected
+  PinPairingDto sse_decode_pin_pairing_dto(SseDeserializer deserializer);
 
   @protected
   TransferFileDto sse_decode_transfer_file_dto(SseDeserializer deserializer);
@@ -290,6 +320,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_fd_item_dto(FdItemDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_file_meta_dto(FileMetaDto self, SseSerializer serializer);
 
   @protected
@@ -306,6 +339,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_bool(List<bool> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_fd_item_dto(
+    List<FdItemDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_file_meta_dto(
@@ -362,7 +404,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_pairing_qr_dto(PairingQrDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_peer_dto(PeerDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pin_pairing_dto(PinPairingDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_transfer_file_dto(

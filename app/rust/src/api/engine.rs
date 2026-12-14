@@ -157,6 +157,30 @@ pub enum EngineEventKind {
     IncomingOffer,
     TransferProgress,
     TransferFinished,
+    PeerPaired,
+}
+
+/// QR code pairing payload + pre-rendered boolean matrix generated in Rust.
+pub struct PairingQrDto {
+    pub uri: String,
+    pub qr_size: u32,
+    pub qr_modules: Vec<bool>,
+    pub addrs: Vec<String>,
+    pub expires_at: i64,
+}
+
+/// Active 6-digit PIN pairing window info.
+pub struct PinPairingDto {
+    pub pin: String,
+    pub addrs: Vec<String>,
+    pub expires_at: i64,
+}
+
+/// Detached Unix file descriptor descriptor (for Android `content://` streaming).
+pub struct FdItemDto {
+    pub fd: i32,
+    pub name: String,
+    pub size: u64,
 }
 
 /// High-level events pushed from Rust to Dart via `StreamSink` (flat DTO; no Freezed codegen needed).
@@ -285,6 +309,12 @@ fn map_event(ev: EngineEvent) -> EngineEventDto {
             dto.error = error;
             dto
         }
+        EngineEvent::PeerPaired { peer_id, peer_name } => {
+            let mut dto = EngineEventDto::empty(EngineEventKind::PeerPaired);
+            dto.peer_id = Some(peer_id.0);
+            dto.peer_name = Some(peer_name);
+            dto
+        }
     }
 }
 
@@ -398,6 +428,78 @@ pub async fn set_trusted(device_id: String, trusted: bool) -> Result<()> {
     let engine = current_engine().await?;
     engine.set_trusted(&DeviceId(device_id), trusted).await?;
     Ok(())
+}
+
+pub async fn rename_device(device_id: String, name: String) -> Result<()> {
+    let engine = current_engine().await?;
+    engine.rename_device(&DeviceId(device_id), name).await?;
+    Ok(())
+}
+
+pub async fn create_pairing_qr(ttl_secs: u64) -> Result<PairingQrDto> {
+    let engine = current_engine().await?;
+    let info = engine.create_pairing_qr(ttl_secs).await?;
+    Ok(PairingQrDto {
+        uri: info.uri,
+        qr_size: info.qr.size,
+        qr_modules: info.qr.modules,
+        addrs: info.addrs,
+        expires_at: info.expires_at,
+    })
+}
+
+pub async fn pair_from_qr(uri: String, trust: bool) -> Result<PeerDto> {
+    let engine = current_engine().await?;
+    let peer = engine.pair_from_qr(&uri, trust).await?;
+    Ok(peer.into())
+}
+
+pub async fn start_pin_pairing(ttl_secs: u64) -> Result<PinPairingDto> {
+    let engine = current_engine().await?;
+    let info = engine.start_pin_pairing(ttl_secs).await;
+    Ok(PinPairingDto {
+        pin: info.pin,
+        addrs: info.addrs,
+        expires_at: info.expires_at,
+    })
+}
+
+pub async fn stop_pin_pairing() -> Result<()> {
+    let engine = current_engine().await?;
+    engine.stop_pin_pairing().await;
+    Ok(())
+}
+
+pub async fn pair_with_pin(addr: String, pin: String, trust: bool) -> Result<PeerDto> {
+    let engine = current_engine().await?;
+    let parsed: SocketAddr = addr
+        .trim()
+        .parse()
+        .context("address must be in host:port format (e.g. 192.168.1.42:52188)")?;
+    let peer = engine.pair_with_pin(parsed, &pin, trust).await?;
+    Ok(peer.into())
+}
+
+pub async fn send_fds(peer_id: String, fds: Vec<FdItemDto>) -> Result<String> {
+    #[cfg(unix)]
+    {
+        let engine = current_engine().await?;
+        let sources = fds
+            .into_iter()
+            .map(|f| ns_core::SendSource::RawFd {
+                fd: f.fd,
+                name: f.name,
+                size: f.size,
+            })
+            .collect();
+        let tid = engine.send_sources(DeviceId(peer_id), sources).await?;
+        Ok(tid.to_string())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (peer_id, fds);
+        Err(anyhow!("FD streaming is only supported on Unix platforms"))
+    }
 }
 
 pub async fn set_device_name(name: String) -> Result<()> {

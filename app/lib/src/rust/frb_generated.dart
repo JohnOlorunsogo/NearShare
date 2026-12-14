@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -611499974;
+  int get rustContentHash => -1472748421;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -87,6 +87,8 @@ abstract class RustLibApi extends BaseApi {
     required bool trust,
   });
 
+  Future<PairingQrDto> crateApiEngineCreatePairingQr({required BigInt ttlSecs});
+
   String crateApiEngineEngineVersion();
 
   Future<List<KnownDeviceDto>> crateApiEngineGetDevices();
@@ -96,6 +98,17 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<List<PeerDto>> crateApiEngineNearbyPeers();
+
+  Future<PeerDto> crateApiEnginePairFromQr({
+    required String uri,
+    required bool trust,
+  });
+
+  Future<PeerDto> crateApiEnginePairWithPin({
+    required String addr,
+    required String pin,
+    required bool trust,
+  });
 
   Future<void> crateApiEnginePushExternalPeer({
     required String id,
@@ -107,9 +120,19 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiEngineRemoveExternalPeer({required String peerId});
 
+  Future<void> crateApiEngineRenameDevice({
+    required String deviceId,
+    required String name,
+  });
+
   Future<void> crateApiEngineRespondOffer({
     required String transferId,
     required bool accept,
+  });
+
+  Future<String> crateApiEngineSendFds({
+    required String peerId,
+    required List<FdItemDto> fds,
   });
 
   Future<String> crateApiEngineSendFiles({
@@ -137,6 +160,12 @@ abstract class RustLibApi extends BaseApi {
     required bool enableMdns,
     required bool autoAcceptTrusted,
   });
+
+  Future<PinPairingDto> crateApiEngineStartPinPairing({
+    required BigInt ttlSecs,
+  });
+
+  Future<void> crateApiEngineStopPinPairing();
 
   Stream<EngineEventDto> crateApiEngineSubscribeEvents();
 }
@@ -217,12 +246,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<PairingQrDto> crateApiEngineCreatePairingQr({
+    required BigInt ttlSecs,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_64(ttlSecs, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 3,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_pairing_qr_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiEngineCreatePairingQrConstMeta,
+        argValues: [ttlSecs],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineCreatePairingQrConstMeta =>
+      const TaskConstMeta(
+        debugName: "create_pairing_qr",
+        argNames: ["ttlSecs"],
+      );
+
+  @override
   String crateApiEngineEngineVersion() {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 3)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -247,7 +309,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 4,
+            funcId: 5,
             port: port_,
           );
         },
@@ -277,7 +339,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 6,
             port: port_,
           );
         },
@@ -304,7 +366,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 7,
             port: port_,
           );
         },
@@ -321,6 +383,76 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiEngineNearbyPeersConstMeta =>
       const TaskConstMeta(debugName: "nearby_peers", argNames: []);
+
+  @override
+  Future<PeerDto> crateApiEnginePairFromQr({
+    required String uri,
+    required bool trust,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(uri, serializer);
+          sse_encode_bool(trust, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 8,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_peer_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiEnginePairFromQrConstMeta,
+        argValues: [uri, trust],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEnginePairFromQrConstMeta => const TaskConstMeta(
+    debugName: "pair_from_qr",
+    argNames: ["uri", "trust"],
+  );
+
+  @override
+  Future<PeerDto> crateApiEnginePairWithPin({
+    required String addr,
+    required String pin,
+    required bool trust,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(addr, serializer);
+          sse_encode_String(pin, serializer);
+          sse_encode_bool(trust, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 9,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_peer_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiEnginePairWithPinConstMeta,
+        argValues: [addr, pin, trust],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEnginePairWithPinConstMeta => const TaskConstMeta(
+    debugName: "pair_with_pin",
+    argNames: ["addr", "pin", "trust"],
+  );
 
   @override
   Future<void> crateApiEnginePushExternalPeer({
@@ -342,7 +474,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 10,
             port: port_,
           );
         },
@@ -373,7 +505,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 11,
             port: port_,
           );
         },
@@ -395,6 +527,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiEngineRenameDevice({
+    required String deviceId,
+    required String name,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(deviceId, serializer);
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 12,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiEngineRenameDeviceConstMeta,
+        argValues: [deviceId, name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineRenameDeviceConstMeta => const TaskConstMeta(
+    debugName: "rename_device",
+    argNames: ["deviceId", "name"],
+  );
+
+  @override
   Future<void> crateApiEngineRespondOffer({
     required String transferId,
     required bool accept,
@@ -408,7 +574,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 13,
             port: port_,
           );
         },
@@ -429,6 +595,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<String> crateApiEngineSendFds({
+    required String peerId,
+    required List<FdItemDto> fds,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(peerId, serializer);
+          sse_encode_list_fd_item_dto(fds, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiEngineSendFdsConstMeta,
+        argValues: [peerId, fds],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineSendFdsConstMeta =>
+      const TaskConstMeta(debugName: "send_fds", argNames: ["peerId", "fds"]);
+
+  @override
   Future<String> crateApiEngineSendFiles({
     required String peerId,
     required List<String> filePaths,
@@ -442,7 +640,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 15,
             port: port_,
           );
         },
@@ -472,7 +670,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 16,
             port: port_,
           );
         },
@@ -503,7 +701,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 17,
             port: port_,
           );
         },
@@ -535,7 +733,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 18,
             port: port_,
           );
         },
@@ -564,7 +762,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 19,
             port: port_,
           );
         },
@@ -606,7 +804,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 20,
             port: port_,
           );
         },
@@ -643,6 +841,66 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<PinPairingDto> crateApiEngineStartPinPairing({
+    required BigInt ttlSecs,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_64(ttlSecs, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 21,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_pin_pairing_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiEngineStartPinPairingConstMeta,
+        argValues: [ttlSecs],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineStartPinPairingConstMeta =>
+      const TaskConstMeta(
+        debugName: "start_pin_pairing",
+        argNames: ["ttlSecs"],
+      );
+
+  @override
+  Future<void> crateApiEngineStopPinPairing() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 22,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiEngineStopPinPairingConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineStopPinPairingConstMeta =>
+      const TaskConstMeta(debugName: "stop_pin_pairing", argNames: []);
+
+  @override
   Stream<EngineEventDto> crateApiEngineSubscribeEvents() {
     final sink = RustStreamSink<EngineEventDto>();
     unawaited(
@@ -654,7 +912,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 16,
+              funcId: 23,
               port: port_,
             );
           },
@@ -765,6 +1023,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  FdItemDto dco_decode_fd_item_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return FdItemDto(
+      fd: dco_decode_i_32(arr[0]),
+      name: dco_decode_String(arr[1]),
+      size: dco_decode_u_64(arr[2]),
+    );
+  }
+
+  @protected
   FileMetaDto dco_decode_file_meta_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -810,6 +1081,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<String> dco_decode_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
+  List<bool> dco_decode_list_bool(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_bool).toList();
+  }
+
+  @protected
+  List<FdItemDto> dco_decode_list_fd_item_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_fd_item_dto).toList();
   }
 
   @protected
@@ -879,6 +1162,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PairingQrDto dco_decode_pairing_qr_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return PairingQrDto(
+      uri: dco_decode_String(arr[0]),
+      qrSize: dco_decode_u_32(arr[1]),
+      qrModules: dco_decode_list_bool(arr[2]),
+      addrs: dco_decode_list_String(arr[3]),
+      expiresAt: dco_decode_i_64(arr[4]),
+    );
+  }
+
+  @protected
   PeerDto dco_decode_peer_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -891,6 +1189,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       model: dco_decode_String(arr[3]),
       addrs: dco_decode_list_String(arr[4]),
       trusted: dco_decode_bool(arr[5]),
+    );
+  }
+
+  @protected
+  PinPairingDto dco_decode_pin_pairing_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return PinPairingDto(
+      pin: dco_decode_String(arr[0]),
+      addrs: dco_decode_list_String(arr[1]),
+      expiresAt: dco_decode_i_64(arr[2]),
     );
   }
 
@@ -1070,6 +1381,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  FdItemDto sse_decode_fd_item_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_fd = sse_decode_i_32(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_size = sse_decode_u_64(deserializer);
+    return FdItemDto(fd: var_fd, name: var_name, size: var_size);
+  }
+
+  @protected
   FileMetaDto sse_decode_file_meta_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_u_32(deserializer);
@@ -1123,6 +1443,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <String>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<bool> sse_decode_list_bool(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <bool>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_bool(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<FdItemDto> sse_decode_list_fd_item_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <FdItemDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_fd_item_dto(deserializer));
     }
     return ans_;
   }
@@ -1254,6 +1598,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PairingQrDto sse_decode_pairing_qr_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_uri = sse_decode_String(deserializer);
+    var var_qrSize = sse_decode_u_32(deserializer);
+    var var_qrModules = sse_decode_list_bool(deserializer);
+    var var_addrs = sse_decode_list_String(deserializer);
+    var var_expiresAt = sse_decode_i_64(deserializer);
+    return PairingQrDto(
+      uri: var_uri,
+      qrSize: var_qrSize,
+      qrModules: var_qrModules,
+      addrs: var_addrs,
+      expiresAt: var_expiresAt,
+    );
+  }
+
+  @protected
   PeerDto sse_decode_peer_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
@@ -1269,6 +1630,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       model: var_model,
       addrs: var_addrs,
       trusted: var_trusted,
+    );
+  }
+
+  @protected
+  PinPairingDto sse_decode_pin_pairing_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_pin = sse_decode_String(deserializer);
+    var var_addrs = sse_decode_list_String(deserializer);
+    var var_expiresAt = sse_decode_i_64(deserializer);
+    return PinPairingDto(
+      pin: var_pin,
+      addrs: var_addrs,
+      expiresAt: var_expiresAt,
     );
   }
 
@@ -1454,6 +1828,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_fd_item_dto(FdItemDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.fd, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_u_64(self.size, serializer);
+  }
+
+  @protected
   void sse_encode_file_meta_dto(FileMetaDto self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.id, serializer);
@@ -1494,6 +1876,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_bool(List<bool> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_bool(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_fd_item_dto(
+    List<FdItemDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_fd_item_dto(item, serializer);
     }
   }
 
@@ -1623,6 +2026,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_pairing_qr_dto(PairingQrDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.uri, serializer);
+    sse_encode_u_32(self.qrSize, serializer);
+    sse_encode_list_bool(self.qrModules, serializer);
+    sse_encode_list_String(self.addrs, serializer);
+    sse_encode_i_64(self.expiresAt, serializer);
+  }
+
+  @protected
   void sse_encode_peer_dto(PeerDto self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
@@ -1631,6 +2044,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.model, serializer);
     sse_encode_list_String(self.addrs, serializer);
     sse_encode_bool(self.trusted, serializer);
+  }
+
+  @protected
+  void sse_encode_pin_pairing_dto(
+    PinPairingDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.pin, serializer);
+    sse_encode_list_String(self.addrs, serializer);
+    sse_encode_i_64(self.expiresAt, serializer);
   }
 
   @protected

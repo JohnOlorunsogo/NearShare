@@ -78,6 +78,39 @@ Future<void> setTrusted({required String deviceId, required bool trusted}) =>
       trusted: trusted,
     );
 
+Future<void> renameDevice({required String deviceId, required String name}) =>
+    RustLib.instance.api.crateApiEngineRenameDevice(
+      deviceId: deviceId,
+      name: name,
+    );
+
+Future<PairingQrDto> createPairingQr({required BigInt ttlSecs}) =>
+    RustLib.instance.api.crateApiEngineCreatePairingQr(ttlSecs: ttlSecs);
+
+Future<PeerDto> pairFromQr({required String uri, required bool trust}) =>
+    RustLib.instance.api.crateApiEnginePairFromQr(uri: uri, trust: trust);
+
+Future<PinPairingDto> startPinPairing({required BigInt ttlSecs}) =>
+    RustLib.instance.api.crateApiEngineStartPinPairing(ttlSecs: ttlSecs);
+
+Future<void> stopPinPairing() =>
+    RustLib.instance.api.crateApiEngineStopPinPairing();
+
+Future<PeerDto> pairWithPin({
+  required String addr,
+  required String pin,
+  required bool trust,
+}) => RustLib.instance.api.crateApiEnginePairWithPin(
+  addr: addr,
+  pin: pin,
+  trust: trust,
+);
+
+Future<String> sendFds({
+  required String peerId,
+  required List<FdItemDto> fds,
+}) => RustLib.instance.api.crateApiEngineSendFds(peerId: peerId, fds: fds);
+
 Future<void> setDeviceName({required String name}) =>
     RustLib.instance.api.crateApiEngineSetDeviceName(name: name);
 
@@ -197,6 +230,7 @@ enum EngineEventKind {
   incomingOffer,
   transferProgress,
   transferFinished,
+  peerPaired,
 }
 
 /// Information returned after successfully starting the engine.
@@ -222,6 +256,27 @@ class EngineStartResultDto {
           deviceId == other.deviceId &&
           pubkeyHex == other.pubkeyHex &&
           port == other.port;
+}
+
+/// Detached Unix file descriptor descriptor (for Android `content://` streaming).
+class FdItemDto {
+  final int fd;
+  final String name;
+  final BigInt size;
+
+  const FdItemDto({required this.fd, required this.name, required this.size});
+
+  @override
+  int get hashCode => fd.hashCode ^ name.hashCode ^ size.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FdItemDto &&
+          runtimeType == other.runtimeType &&
+          fd == other.fd &&
+          name == other.name &&
+          size == other.size;
 }
 
 /// File metadata DTO for offers.
@@ -293,6 +348,42 @@ class KnownDeviceDto {
           lastSeen == other.lastSeen;
 }
 
+/// QR code pairing payload + pre-rendered boolean matrix generated in Rust.
+class PairingQrDto {
+  final String uri;
+  final int qrSize;
+  final List<bool> qrModules;
+  final List<String> addrs;
+  final PlatformInt64 expiresAt;
+
+  const PairingQrDto({
+    required this.uri,
+    required this.qrSize,
+    required this.qrModules,
+    required this.addrs,
+    required this.expiresAt,
+  });
+
+  @override
+  int get hashCode =>
+      uri.hashCode ^
+      qrSize.hashCode ^
+      qrModules.hashCode ^
+      addrs.hashCode ^
+      expiresAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PairingQrDto &&
+          runtimeType == other.runtimeType &&
+          uri == other.uri &&
+          qrSize == other.qrSize &&
+          qrModules == other.qrModules &&
+          addrs == other.addrs &&
+          expiresAt == other.expiresAt;
+}
+
 /// Discovered peer DTO exposed to Dart.
 class PeerDto {
   final String id;
@@ -331,6 +422,31 @@ class PeerDto {
           model == other.model &&
           addrs == other.addrs &&
           trusted == other.trusted;
+}
+
+/// Active 6-digit PIN pairing window info.
+class PinPairingDto {
+  final String pin;
+  final List<String> addrs;
+  final PlatformInt64 expiresAt;
+
+  const PinPairingDto({
+    required this.pin,
+    required this.addrs,
+    required this.expiresAt,
+  });
+
+  @override
+  int get hashCode => pin.hashCode ^ addrs.hashCode ^ expiresAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PinPairingDto &&
+          runtimeType == other.runtimeType &&
+          pin == other.pin &&
+          addrs == other.addrs &&
+          expiresAt == other.expiresAt;
 }
 
 /// Persisted file record within a transfer.
