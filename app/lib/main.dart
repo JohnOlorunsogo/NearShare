@@ -44,6 +44,7 @@ class _NearShareAppState extends State<NearShareApp> {
       darkTheme: AppTheme.dark(),
       themeMode: ThemeMode.system,
       routerConfig: _router,
+      debugShowCheckedModeBanner: false,
     );
   }
 }

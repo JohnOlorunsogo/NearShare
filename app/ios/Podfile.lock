@@ -1,0 +1,22 @@
+PODS:
+  - Flutter (1.0.0)
+  - ns_bridge (0.0.1):
+    - Flutter
+
+DEPENDENCIES:
+  - Flutter (from `Flutter`)
+  - ns_bridge (from `.symlinks/plugins/ns_bridge/ios`)
+
+EXTERNAL SOURCES:
+  Flutter:
+    :path: Flutter
+  ns_bridge:
+    :path: ".symlinks/plugins/ns_bridge/ios"
+
+SPEC CHECKSUMS:
+  Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
+  ns_bridge: afc29d906041cc65b38468923b85605cece0f1aa
+
+PODFILE CHECKSUM: 3ba3a73b1b12adcf321a227a745625fe0888cc82
+
+COCOAPODS: 1.17.0
