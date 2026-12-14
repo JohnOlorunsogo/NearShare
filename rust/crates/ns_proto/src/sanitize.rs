@@ -94,9 +94,57 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
     &s[..end]
 }
 
+/// Maximum directory nesting depth allowed for relative folder paths.
+const MAX_REL_PATH_DEPTH: usize = 16;
+
+/// Sanitize an untrusted peer-supplied relative path (for folder transfers) into
+/// safe path segments. Rejects traversal (`..`), empty segments, drive letters,
+/// and applies `sanitize_filename` to every component.
+pub fn sanitize_relative_path(raw: &str) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for seg in raw.split(['/', '\\']) {
+        let trimmed = seg.trim();
+        if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+            continue;
+        }
+        // Reject Windows drive-letter prefixes like "C:".
+        if trimmed.len() == 2
+            && trimmed.as_bytes()[0].is_ascii_alphabetic()
+            && trimmed.as_bytes()[1] == b':'
+        {
+            continue;
+        }
+        parts.push(sanitize_filename(trimmed));
+        if parts.len() >= MAX_REL_PATH_DEPTH {
+            break;
+        }
+    }
+    if parts.is_empty() {
+        parts.push("unnamed".to_string());
+    }
+    parts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitizes_relative_folder_paths() {
+        assert_eq!(
+            sanitize_relative_path("Vacation/Day 1/photo.jpg"),
+            vec!["Vacation", "Day 1", "photo.jpg"]
+        );
+        assert_eq!(
+            sanitize_relative_path("../../etc/passwd"),
+            vec!["etc", "passwd"]
+        );
+        assert_eq!(
+            sanitize_relative_path(r"C:\Users\CON\notes.txt"),
+            vec!["Users", "_CON", "notes.txt"]
+        );
+        assert_eq!(sanitize_relative_path("/../../"), vec!["unnamed"]);
+    }
 
     #[test]
     fn keeps_normal_names() {

@@ -123,12 +123,14 @@ mod tests {
             ".{1,64}",
             any::<u64>(),
             prop::option::of("[a-z]+/[a-z0-9.+-]+"),
+            prop::option::of("[a-z0-9_/.-]{1,64}"),
         )
-            .prop_map(|(id, name, size, mime)| FileMeta {
+            .prop_map(|(id, name, size, mime, rel_path)| FileMeta {
                 id,
                 name,
                 size,
                 mime,
+                rel_path,
             })
     }
 

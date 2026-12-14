@@ -28,6 +28,9 @@ pub struct FileMeta {
     pub name: String,
     pub size: u64,
     pub mime: Option<String>,
+    /// Optional POSIX-style relative path inside a shared folder (e.g. `"docs/sub/a.txt"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rel_path: Option<String>,
 }
 
 /// Structured reason for rejecting a transfer offer.
@@ -91,6 +94,18 @@ pub enum Control {
     Cancel {
         reason: CancelReason,
     },
+    /// SPAKE2 PAKE handshake message (for 6-digit PIN pairing).
+    PakeInit {
+        #[serde(with = "serde_bytes")]
+        msg: Vec<u8>,
+    },
+    /// Key confirmation MAC binding SPAKE2 shared key to the TLS session exporter.
+    PakeConfirm {
+        #[serde(with = "serde_bytes")]
+        mac: [u8; 32],
+    },
+    /// Mutual confirmation that PIN pairing succeeded and peer is now trusted.
+    PakeOk,
 }
 
 /// Header at the start of each unidirectional QUIC data stream.

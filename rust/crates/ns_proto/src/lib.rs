@@ -3,6 +3,7 @@
 
 pub mod codec;
 pub mod messages;
+pub mod pairing;
 pub mod sanitize;
 pub mod sas;
 
@@ -14,5 +15,10 @@ pub use messages::{
     ALPN, CancelReason, Control, DATA_STREAM_HEADER_LEN, DataStreamHeader, DeviceInfo, FileMeta,
     MAX_CONTROL_FRAME, PROTOCOL_VERSION, RejectReason,
 };
-pub use sanitize::sanitize_filename;
+pub use pairing::{
+    MAX_PAIRING_URI_LEN, PAIRING_URI_PREFIX, PairingError, PairingPayload, QrMatrix,
+    decode_pairing_uri, encode_pairing_uri, format_pin, normalize_pin, pake_confirm_mac,
+    render_qr_matrix,
+};
+pub use sanitize::{sanitize_filename, sanitize_relative_path};
 pub use sas::{TLS_SAS_EXPORTER_LABEL, commit, format_sas_code, sas_code, verify_commit};
