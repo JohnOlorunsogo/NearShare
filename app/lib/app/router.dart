@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import '../features/devices/presentation/devices_screen.dart';
 import '../features/history/presentation/history_screen.dart';
 import '../features/nearby/presentation/nearby_screen.dart';
+import '../features/pairing/presentation/pair_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
 import '../features/transfer/presentation/transfers_screen.dart';
 import 'shell.dart';
@@ -12,6 +13,7 @@ GoRouter createRouter() {
   return GoRouter(
     initialLocation: '/nearby',
     routes: [
+      GoRoute(path: '/pair', builder: (_, _) => const PairScreen()),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>
             AppShell(navigationShell: navigationShell),

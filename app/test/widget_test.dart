@@ -167,6 +167,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Studio Mac'), findsOneWidget);
   });
+
+  testWidgets('Pair screen renders QR matrix and generates 6-digit PIN', (
+    tester,
+  ) async {
+    final fake = FakeEngineRepository();
+    await tester.pumpWidget(buildTestApp(fake));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Pair via QR or PIN'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pair device'), findsOneWidget);
+    expect(find.text('Copy URI'), findsOneWidget);
+
+    await tester.tap(find.text('6-Digit PIN'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Generate 6-digit PIN'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('849 201'), findsOneWidget);
+  });
 }
 
 class _FakeSettingsNotifier extends AppSettingsNotifier {
