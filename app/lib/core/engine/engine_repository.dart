@@ -46,7 +46,19 @@ abstract class EngineRepository {
 
   Future<PairingQrInfo> createPairingQr({int ttlSecs = 300});
 
+  Future<PairingQrInfo> createHotspotPairingQr({
+    required String ssid,
+    required String psk,
+    required String gateway,
+    int ttlSecs = 600,
+  });
+
   Future<Peer> pairFromQr({required String uri, bool trust = true});
+
+  Future<QrPairOutcome> pairFromQrDetailed({
+    required String uri,
+    bool trust = true,
+  });
 
   Future<PinPairingInfo> startPinPairing({int ttlSecs = 300});
 

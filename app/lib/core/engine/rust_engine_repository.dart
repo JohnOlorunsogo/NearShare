@@ -110,9 +110,53 @@ class RustEngineRepository implements EngineRepository {
   }
 
   @override
+  Future<PairingQrInfo> createHotspotPairingQr({
+    required String ssid,
+    required String psk,
+    required String gateway,
+    int ttlSecs = 600,
+  }) async {
+    final dto = await frb.createHotspotPairingQr(
+      ssid: ssid,
+      psk: psk,
+      gateway: gateway,
+      ttlSecs: BigInt.from(ttlSecs),
+    );
+    return PairingQrInfo(
+      uri: dto.uri,
+      qrSize: dto.qrSize,
+      qrModules: dto.qrModules,
+      addrs: dto.addrs,
+      expiresAtEpochSec: dto.expiresAt.toInt(),
+      wifiQrUri: dto.wifiQrUri,
+      wifiQrSize: dto.wifiQrSize,
+      wifiQrModules: dto.wifiQrModules,
+    );
+  }
+
+  @override
   Future<Peer> pairFromQr({required String uri, bool trust = true}) async {
     final dto = await frb.pairFromQr(uri: uri, trust: trust);
     return _mapPeer(dto);
+  }
+
+  @override
+  Future<QrPairOutcome> pairFromQrDetailed({
+    required String uri,
+    bool trust = true,
+  }) async {
+    final dto = await frb.pairFromQrDetailed(uri: uri, trust: trust);
+    return QrPairOutcome(
+      peer: _mapPeer(dto.peer),
+      hotspot: dto.hotspot == null
+          ? null
+          : HotspotCredentials(
+              ssid: dto.hotspot!.ssid,
+              psk: dto.hotspot!.psk,
+              gateway: dto.hotspot!.gateway,
+              port: dto.hotspot!.port,
+            ),
+    );
   }
 
   @override

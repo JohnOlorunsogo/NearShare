@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:near_share/core/engine/engine_models.dart';
 import 'package:near_share/core/engine/engine_providers.dart';
 import 'package:near_share/core/engine/fake_engine_repository.dart';
+import 'package:near_share/core/platform/direct_link_shim.dart';
 import 'package:near_share/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -15,10 +16,12 @@ void main() {
     });
   });
 
-  Widget buildTestApp(FakeEngineRepository fake) {
+  Widget buildTestApp(FakeEngineRepository fake, {DirectLinkShim? directLink}) {
     return ProviderScope(
       overrides: [
         engineRepositoryProvider.overrideWithValue(fake),
+        if (directLink != null)
+          directLinkShimProvider.overrideWithValue(directLink),
         engineBootstrapProvider.overrideWith(
           (ref) async => const EngineStartInfo(
             deviceId: 'localdevice1234',
@@ -190,6 +193,53 @@ void main() {
     expect(find.text('731 592'), findsOneWidget);
     expect(find.text('Stop PIN window'), findsOneWidget);
   });
+
+  testWidgets('No Router tab hosts LocalOnlyHotspot and renders hotspot QR', (
+    tester,
+  ) async {
+    final fake = FakeEngineRepository();
+    await tester.pumpWidget(
+      buildTestApp(fake, directLink: _FakeAndroidDirectLinkShim()),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Pair via QR or PIN'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('No Router'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Start Local Hotspot'), findsOneWidget);
+    await tester.tap(find.text('Start Local Hotspot'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('AndroidShare_Test'), findsOneWidget);
+    expect(find.text('Show Wi-Fi Join QR'), findsOneWidget);
+    expect(find.text('Stop Hotspot'), findsOneWidget);
+  });
+}
+
+class _FakeAndroidDirectLinkShim extends DirectLinkShim {
+  @override
+  Future<DirectLinkCapabilities> capabilities() async =>
+      const DirectLinkCapabilities(
+        canHostHotspot: true,
+        canHostWifiDirect: true,
+        canJoinHotspot: true,
+        supportsAwdl: false,
+      );
+
+  @override
+  Future<DirectLinkHostSession> startLocalHotspot() async =>
+      const DirectLinkHostSession(
+        mode: 'hotspot',
+        ssid: 'AndroidShare_Test',
+        psk: 'test-pass-1234',
+        gateway: '192.168.43.1',
+      );
+
+  @override
+  Future<void> stopLocalHotspot() async {}
 }
 
 class _FakeSettingsNotifier extends AppSettingsNotifier {

@@ -286,6 +286,22 @@ final class PeerPairedEvent extends EngineEvent {
   final String peerName;
 }
 
+/// Ephemeral Wi-Fi hotspot or Wi-Fi Direct credentials embedded in a QR code.
+@immutable
+class HotspotCredentials {
+  const HotspotCredentials({
+    required this.ssid,
+    required this.psk,
+    required this.gateway,
+    required this.port,
+  });
+
+  final String ssid;
+  final String psk;
+  final String gateway;
+  final int port;
+}
+
 /// Rust-generated QR pairing payload and boolean module matrix.
 @immutable
 class PairingQrInfo {
@@ -295,6 +311,9 @@ class PairingQrInfo {
     required this.qrModules,
     required this.addrs,
     required this.expiresAtEpochSec,
+    this.wifiQrUri,
+    this.wifiQrSize,
+    this.wifiQrModules,
   });
 
   final String uri;
@@ -302,6 +321,18 @@ class PairingQrInfo {
   final List<bool> qrModules;
   final List<String> addrs;
   final int expiresAtEpochSec;
+  final String? wifiQrUri;
+  final int? wifiQrSize;
+  final List<bool>? wifiQrModules;
+}
+
+/// Result of pairing from a QR URI, including optional hotspot credentials.
+@immutable
+class QrPairOutcome {
+  const QrPairOutcome({required this.peer, this.hotspot});
+
+  final Peer peer;
+  final HotspotCredentials? hotspot;
 }
 
 /// Active 6-digit PIN pairing window metadata.

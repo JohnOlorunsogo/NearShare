@@ -156,7 +156,34 @@ class FakeEngineRepository implements EngineRepository {
   }
 
   @override
+  Future<PairingQrInfo> createHotspotPairingQr({
+    required String ssid,
+    required String psk,
+    required String gateway,
+    int ttlSecs = 600,
+  }) async {
+    return PairingQrInfo(
+      uri: 'nearshare://pair?v=1&d=fake_hotspot_qr',
+      qrSize: 5,
+      qrModules: List<bool>.generate(25, (i) => i.isOdd),
+      addrs: ['$gateway:52188'],
+      expiresAtEpochSec: 2000000000,
+      wifiQrUri: 'WIFI:T:WPA;S:$ssid;P:$psk;;',
+      wifiQrSize: 5,
+      wifiQrModules: List<bool>.generate(25, (i) => i.isEven),
+    );
+  }
+
+  @override
   Future<Peer> pairFromQr({required String uri, bool trust = true}) async {
+    return (await pairFromQrDetailed(uri: uri, trust: trust)).peer;
+  }
+
+  @override
+  Future<QrPairOutcome> pairFromQrDetailed({
+    required String uri,
+    bool trust = true,
+  }) async {
     final peer = Peer(
       id: 'qr-peer-1',
       pubkeyHex: '11',
@@ -168,7 +195,7 @@ class FakeEngineRepository implements EngineRepository {
     _peers.add(peer);
     emit(PeerFoundEvent(peer));
     emit(const PeerPairedEvent(peerId: 'qr-peer-1', peerName: 'QR Peer'));
-    return peer;
+    return QrPairOutcome(peer: peer);
   }
 
   @override
