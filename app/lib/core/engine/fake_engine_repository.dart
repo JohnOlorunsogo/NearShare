@@ -125,6 +125,93 @@ class FakeEngineRepository implements EngineRepository {
   }
 
   @override
+  Future<void> renameDevice({
+    required String deviceId,
+    required String name,
+  }) async {
+    for (var i = 0; i < _devices.length; i++) {
+      final d = _devices[i];
+      if (d.id == deviceId) {
+        _devices[i] = KnownDevice(
+          id: d.id,
+          pubkeyHex: d.pubkeyHex,
+          name: name,
+          model: d.model,
+          trusted: d.trusted,
+          lastSeenEpochSec: d.lastSeenEpochSec,
+        );
+      }
+    }
+  }
+
+  @override
+  Future<PairingQrInfo> createPairingQr({int ttlSecs = 300}) async {
+    return PairingQrInfo(
+      uri: 'nearshare://pair?v=1&d=fake_qr_payload',
+      qrSize: 5,
+      qrModules: List<bool>.generate(25, (i) => i.isEven),
+      addrs: const ['192.168.1.10:52188'],
+      expiresAtEpochSec: 2000000000,
+    );
+  }
+
+  @override
+  Future<Peer> pairFromQr({required String uri, bool trust = true}) async {
+    final peer = Peer(
+      id: 'qr-peer-1',
+      pubkeyHex: '11',
+      name: 'QR Peer',
+      model: 'android',
+      addrs: const ['192.168.1.99:52188'],
+      trusted: trust,
+    );
+    _peers.add(peer);
+    emit(PeerFoundEvent(peer));
+    emit(const PeerPairedEvent(peerId: 'qr-peer-1', peerName: 'QR Peer'));
+    return peer;
+  }
+
+  @override
+  Future<PinPairingInfo> startPinPairing({int ttlSecs = 300}) async {
+    return const PinPairingInfo(
+      pin: '849 201',
+      addrs: ['192.168.1.10:52188'],
+      expiresAtEpochSec: 2000000000,
+    );
+  }
+
+  @override
+  Future<void> stopPinPairing() async {}
+
+  @override
+  Future<Peer> pairWithPin({
+    required String addr,
+    required String pin,
+    bool trust = true,
+  }) async {
+    final peer = Peer(
+      id: 'pin-peer-1',
+      pubkeyHex: '22',
+      name: 'PIN Peer',
+      model: 'macos',
+      addrs: [addr],
+      trusted: trust,
+    );
+    _peers.add(peer);
+    emit(PeerFoundEvent(peer));
+    emit(const PeerPairedEvent(peerId: 'pin-peer-1', peerName: 'PIN Peer'));
+    return peer;
+  }
+
+  @override
+  Future<String> sendFds({
+    required String peerId,
+    required List<SharedFdItem> fds,
+  }) async {
+    return 'transfer-fd-1';
+  }
+
+  @override
   Future<void> setDeviceName(String name) async {
     deviceName = name;
   }

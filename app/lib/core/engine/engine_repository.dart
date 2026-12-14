@@ -42,6 +42,27 @@ abstract class EngineRepository {
 
   Future<void> setTrusted({required String deviceId, required bool trusted});
 
+  Future<void> renameDevice({required String deviceId, required String name});
+
+  Future<PairingQrInfo> createPairingQr({int ttlSecs = 300});
+
+  Future<Peer> pairFromQr({required String uri, bool trust = true});
+
+  Future<PinPairingInfo> startPinPairing({int ttlSecs = 300});
+
+  Future<void> stopPinPairing();
+
+  Future<Peer> pairWithPin({
+    required String addr,
+    required String pin,
+    bool trust = true,
+  });
+
+  Future<String> sendFds({
+    required String peerId,
+    required List<SharedFdItem> fds,
+  });
+
   Future<void> setDeviceName(String name);
 
   Future<void> setAutoAcceptTrusted(bool enabled);

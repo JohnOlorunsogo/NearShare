@@ -279,6 +279,59 @@ final class TransferFinishedEvent extends EngineEvent {
   final String? error;
 }
 
+final class PeerPairedEvent extends EngineEvent {
+  const PeerPairedEvent({required this.peerId, required this.peerName});
+
+  final String peerId;
+  final String peerName;
+}
+
+/// Rust-generated QR pairing payload and boolean module matrix.
+@immutable
+class PairingQrInfo {
+  const PairingQrInfo({
+    required this.uri,
+    required this.qrSize,
+    required this.qrModules,
+    required this.addrs,
+    required this.expiresAtEpochSec,
+  });
+
+  final String uri;
+  final int qrSize;
+  final List<bool> qrModules;
+  final List<String> addrs;
+  final int expiresAtEpochSec;
+}
+
+/// Active 6-digit PIN pairing window metadata.
+@immutable
+class PinPairingInfo {
+  const PinPairingInfo({
+    required this.pin,
+    required this.addrs,
+    required this.expiresAtEpochSec,
+  });
+
+  final String pin;
+  final List<String> addrs;
+  final int expiresAtEpochSec;
+}
+
+/// Detached Unix file descriptor item received from Android `content://` share intents.
+@immutable
+class SharedFdItem {
+  const SharedFdItem({
+    required this.fd,
+    required this.name,
+    required this.size,
+  });
+
+  final int fd;
+  final String name;
+  final int size;
+}
+
 /// Format a byte count into a concise human-readable string (e.g., `12.4 MB`).
 String formatBytes(int bytes) {
   if (bytes < 1024) return '$bytes B';

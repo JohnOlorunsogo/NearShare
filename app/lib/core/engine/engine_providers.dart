@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../platform/network_shim.dart';
+import '../platform/share_intent_shim.dart';
 import '../security/identity_seed_store.dart';
 import 'engine_models.dart';
 import 'engine_repository.dart';
@@ -255,7 +256,27 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
         state = state.copyWith(activeTransfers: next);
         ref.invalidate(historyProvider);
         ref.invalidate(knownDevicesProvider);
+      case PeerPairedEvent():
+        ref.invalidate(knownDevicesProvider);
     }
+  }
+
+  Future<String> sendFds(Peer peer, List<SharedFdItem> fds) async {
+    final repo = ref.read(engineRepositoryProvider);
+    final tid = await repo.sendFds(peerId: peer.id, fds: fds);
+    final next = Map<String, ActiveTransfer>.from(state.activeTransfers);
+    next[tid] = ActiveTransfer(
+      transferId: tid,
+      peerName: peer.name,
+      bytesDone: 0,
+      totalBytes: fds.fold<int>(0, (sum, f) => sum + f.size),
+      filesDone: 0,
+      totalFiles: fds.length,
+      speedBps: 0,
+      status: 'pending',
+    );
+    state = state.copyWith(activeTransfers: next);
+    return tid;
   }
 
   Future<String> sendFiles(Peer peer, List<String> paths) async {
@@ -335,3 +356,30 @@ final knownDevicesProvider = FutureProvider<List<KnownDevice>>((ref) async {
   await ref.watch(engineBootstrapProvider.future);
   return ref.watch(engineRepositoryProvider).getDevices();
 });
+
+/// Pending files shared into Near Share from another app's Share Sheet.
+class PendingShareNotifier extends Notifier<List<SharedFdItem>> {
+  final _shim = ShareIntentShim();
+
+  @override
+  List<SharedFdItem> build() {
+    _shim.listen((items) => state = items);
+    unawaited(_loadInitial());
+    return const [];
+  }
+
+  Future<void> _loadInitial() async {
+    final initial = await _shim.consumeInitialSharedFds();
+    if (initial.isNotEmpty) {
+      state = initial;
+    }
+  }
+
+  void setItems(List<SharedFdItem> items) => state = items;
+  void clear() => state = const [];
+}
+
+final pendingShareItemsProvider =
+    NotifierProvider<PendingShareNotifier, List<SharedFdItem>>(
+      PendingShareNotifier.new,
+    );

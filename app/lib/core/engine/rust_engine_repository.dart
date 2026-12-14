@@ -93,6 +93,71 @@ class RustEngineRepository implements EngineRepository {
   }
 
   @override
+  Future<void> renameDevice({required String deviceId, required String name}) {
+    return frb.renameDevice(deviceId: deviceId, name: name);
+  }
+
+  @override
+  Future<PairingQrInfo> createPairingQr({int ttlSecs = 300}) async {
+    final dto = await frb.createPairingQr(ttlSecs: BigInt.from(ttlSecs));
+    return PairingQrInfo(
+      uri: dto.uri,
+      qrSize: dto.qrSize,
+      qrModules: dto.qrModules,
+      addrs: dto.addrs,
+      expiresAtEpochSec: dto.expiresAt.toInt(),
+    );
+  }
+
+  @override
+  Future<Peer> pairFromQr({required String uri, bool trust = true}) async {
+    final dto = await frb.pairFromQr(uri: uri, trust: trust);
+    return _mapPeer(dto);
+  }
+
+  @override
+  Future<PinPairingInfo> startPinPairing({int ttlSecs = 300}) async {
+    final dto = await frb.startPinPairing(ttlSecs: BigInt.from(ttlSecs));
+    return PinPairingInfo(
+      pin: dto.pin,
+      addrs: dto.addrs,
+      expiresAtEpochSec: dto.expiresAt.toInt(),
+    );
+  }
+
+  @override
+  Future<void> stopPinPairing() => frb.stopPinPairing();
+
+  @override
+  Future<Peer> pairWithPin({
+    required String addr,
+    required String pin,
+    bool trust = true,
+  }) async {
+    final dto = await frb.pairWithPin(addr: addr, pin: pin, trust: trust);
+    return _mapPeer(dto);
+  }
+
+  @override
+  Future<String> sendFds({
+    required String peerId,
+    required List<SharedFdItem> fds,
+  }) {
+    return frb.sendFds(
+      peerId: peerId,
+      fds: fds
+          .map(
+            (f) => frb.FdItemDto(
+              fd: f.fd,
+              name: f.name,
+              size: BigInt.from(f.size),
+            ),
+          )
+          .toList(growable: false),
+    );
+  }
+
+  @override
   Future<void> setDeviceName(String name) => frb.setDeviceName(name: name);
 
   @override
@@ -209,6 +274,10 @@ class RustEngineRepository implements EngineRepository {
         transferId: dto.transferId ?? '',
         status: dto.status ?? 'failed',
         error: dto.error,
+      ),
+      frb.EngineEventKind.peerPaired => PeerPairedEvent(
+        peerId: dto.peerId ?? '',
+        peerName: dto.peerName ?? 'Peer',
       ),
     };
   }
