@@ -37,6 +37,16 @@ pub enum PairingError {
     QrEncode(String),
 }
 
+/// Ephemeral Wi-Fi hotspot or Wi-Fi Direct group credentials embedded in a QR
+/// pairing payload for router-free transfers.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct HotspotCredentials {
+    pub ssid: String,
+    pub psk: String,
+    pub gateway: String,
+    pub port: u16,
+}
+
 /// Out-of-band pairing payload encoded into a QR code (`nearshare://pair?v=1&d=<b64u>`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct PairingPayload {
@@ -48,6 +58,9 @@ pub struct PairingPayload {
     pub model: String,
     pub addrs: Vec<String>,
     pub expires_at: i64,
+    /// Optional ephemeral hotspot / Wi-Fi Direct credentials for no-router pairing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hotspot: Option<HotspotCredentials>,
 }
 
 /// Compact boolean QR matrix rendered in Rust so Flutter can paint it natively.
@@ -94,6 +107,22 @@ pub fn decode_pairing_uri(uri: &str, now_epoch_sec: i64) -> Result<PairingPayloa
         return Err(PairingError::Expired);
     }
     Ok(payload)
+}
+
+/// Format standard WPA2/WPA3 Wi-Fi QR string (`WIFI:T:WPA;S:<ssid>;P:<psk>;;`)
+/// with proper escaping of `\`, `;`, `,`, `"`, and `:`.
+pub fn encode_wifi_qr(ssid: &str, psk: &str) -> String {
+    fn escape(s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        for c in s.chars() {
+            if matches!(c, '\\' | ';' | ',' | '"' | ':') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out
+    }
+    format!("WIFI:T:WPA;S:{};P:{};;", escape(ssid), escape(psk))
 }
 
 /// Render an arbitrary string (typically a pairing URI) into a QR code boolean matrix.
@@ -150,6 +179,7 @@ mod tests {
             model: "macos".into(),
             addrs: vec!["192.168.1.42:52188".into()],
             expires_at: 2_000_000_000,
+            hotspot: None,
         };
         let uri = encode_pairing_uri(&payload).unwrap();
         assert!(uri.starts_with(PAIRING_URI_PREFIX));
@@ -163,6 +193,31 @@ mod tests {
     }
 
     #[test]
+    fn hotspot_pairing_uri_and_wifi_qr_escaping() {
+        let payload = PairingPayload {
+            version: 1,
+            device_id: "abc123".into(),
+            pubkey: [0x77u8; 32],
+            name: "Pixel 9".into(),
+            model: "android".into(),
+            addrs: vec!["192.168.43.1:52188".into()],
+            expires_at: 2_000_000_000,
+            hotspot: Some(HotspotCredentials {
+                ssid: "AndroidShare_42".into(),
+                psk: "pass;with:special\\chars".into(),
+                gateway: "192.168.43.1".into(),
+                port: 52188,
+            }),
+        };
+        let uri = encode_pairing_uri(&payload).unwrap();
+        let decoded = decode_pairing_uri(&uri, 1_900_000_000).unwrap();
+        assert_eq!(decoded, payload);
+
+        let wifi_qr = encode_wifi_qr("My;Net:1", "p\\w,1\"");
+        assert_eq!(wifi_qr, r#"WIFI:T:WPA;S:My\;Net\:1;P:p\\w\,1\";;"#);
+    }
+
+    #[test]
     fn pairing_uri_rejects_expired_and_traversal() {
         let payload = PairingPayload {
             version: 1,
@@ -172,6 +227,7 @@ mod tests {
             model: "ios".into(),
             addrs: vec![],
             expires_at: 100,
+            hotspot: None,
         };
         let uri = encode_pairing_uri(&payload).unwrap();
         assert!(matches!(
