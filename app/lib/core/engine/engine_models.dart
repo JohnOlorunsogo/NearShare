@@ -335,6 +335,26 @@ class QrPairOutcome {
   final HotspotCredentials? hotspot;
 }
 
+/// BLE/NFC proximity constants exported from Rust as a single source of truth.
+@immutable
+class ProximityConstants {
+  const ProximityConstants({
+    required this.bleServiceUuid,
+    required this.bleBootstrapCharUuid,
+    required this.nfcAidHex,
+    required this.nfcMimeType,
+    required this.bleScanTimeoutSecs,
+    required this.defaultRssiThresholdDbm,
+  });
+
+  final String bleServiceUuid;
+  final String bleBootstrapCharUuid;
+  final String nfcAidHex;
+  final String nfcMimeType;
+  final int bleScanTimeoutSecs;
+  final int defaultRssiThresholdDbm;
+}
+
 /// Active 6-digit PIN pairing window metadata.
 @immutable
 class PinPairingInfo {

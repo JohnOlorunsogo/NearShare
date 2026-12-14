@@ -75,6 +75,19 @@ abstract class EngineRepository {
     required List<SharedFdItem> fds,
   });
 
+  ProximityConstants proximityConstants();
+
+  Future<List<int>> encodeProximityBootstrap({int ttlSecs = 120});
+
+  Future<QrPairOutcome> ingestProximityBootstrap({
+    required List<int> cbor,
+    bool trust = false,
+  });
+
+  Future<bool> setBatteryTempCelsius(double tempC);
+
+  Future<bool> isThermalThrottled();
+
   Future<void> setDeviceName(String name);
 
   Future<void> setAutoAcceptTrusted(bool enabled);

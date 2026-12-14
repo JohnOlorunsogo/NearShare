@@ -238,6 +238,49 @@ class FakeEngineRepository implements EngineRepository {
     return 'transfer-fd-1';
   }
 
+  bool _throttled = false;
+
+  @override
+  ProximityConstants proximityConstants() => const ProximityConstants(
+    bleServiceUuid: '7e4f0001-8c2d-4a91-b3f0-9a1c5e2b7d01',
+    bleBootstrapCharUuid: '7e4f0002-8c2d-4a91-b3f0-9a1c5e2b7d01',
+    nfcAidHex: 'F04E5348415245',
+    nfcMimeType: 'application/vnd.nearshare.pair',
+    bleScanTimeoutSecs: 30,
+    defaultRssiThresholdDbm: -65,
+  );
+
+  @override
+  Future<List<int>> encodeProximityBootstrap({int ttlSecs = 120}) async =>
+      const [1, 2, 3, 4];
+
+  @override
+  Future<QrPairOutcome> ingestProximityBootstrap({
+    required List<int> cbor,
+    bool trust = false,
+  }) async {
+    const peer = Peer(
+      id: 'ble-peer-1',
+      pubkeyHex: '44',
+      name: 'BLE Peer',
+      model: 'android',
+      addrs: ['192.168.1.77:52188'],
+      trusted: false,
+    );
+    _peers.add(peer);
+    emit(const PeerFoundEvent(peer));
+    return const QrPairOutcome(peer: peer);
+  }
+
+  @override
+  Future<bool> setBatteryTempCelsius(double tempC) async {
+    _throttled = tempC > 42.0;
+    return _throttled;
+  }
+
+  @override
+  Future<bool> isThermalThrottled() async => _throttled;
+
   @override
   Future<void> setDeviceName(String name) async {
     deviceName = name;

@@ -5,6 +5,7 @@ import 'package:near_share/core/engine/engine_models.dart';
 import 'package:near_share/core/engine/engine_providers.dart';
 import 'package:near_share/core/engine/fake_engine_repository.dart';
 import 'package:near_share/core/platform/direct_link_shim.dart';
+import 'package:near_share/core/platform/proximity_shim.dart';
 import 'package:near_share/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -16,12 +17,18 @@ void main() {
     });
   });
 
-  Widget buildTestApp(FakeEngineRepository fake, {DirectLinkShim? directLink}) {
+  Widget buildTestApp(
+    FakeEngineRepository fake, {
+    DirectLinkShim? directLink,
+    ProximityShim? proximity,
+  }) {
     return ProviderScope(
       overrides: [
         engineRepositoryProvider.overrideWithValue(fake),
         if (directLink != null)
           directLinkShimProvider.overrideWithValue(directLink),
+        if (proximity != null)
+          proximityShimProvider.overrideWithValue(proximity),
         engineBootstrapProvider.overrideWith(
           (ref) async => const EngineStartInfo(
             deviceId: 'localdevice1234',
@@ -217,6 +224,44 @@ void main() {
     expect(find.text('Show Wi-Fi Join QR'), findsOneWidget);
     expect(find.text('Stop Hotspot'), findsOneWidget);
   });
+
+  testWidgets('Nearby screen toggles BLE proximity scan and shows NFC button', (
+    tester,
+  ) async {
+    final fake = FakeEngineRepository();
+    await tester.pumpWidget(
+      buildTestApp(fake, proximity: _FakeProximityShim(fake)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('BLE Proximity (30s)'), findsOneWidget);
+    expect(find.text('Tap NFC'), findsOneWidget);
+
+    await tester.tap(find.text('BLE Proximity (30s)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stop BLE Scan'), findsOneWidget);
+  });
+}
+
+class _FakeProximityShim extends ProximityShim {
+  _FakeProximityShim(super.repo);
+
+  @override
+  Future<ProximityCapabilities> capabilities() async =>
+      const ProximityCapabilities(
+        supportsBle: true,
+        supportsNfcRead: true,
+        supportsNfcHce: true,
+      );
+
+  @override
+  Future<void> startBleProximity() async {}
+
+  @override
+  Future<void> stopBleProximity() async {}
+
+  @override
+  Future<void> startNfcRead() async {}
 }
 
 class _FakeAndroidDirectLinkShim extends DirectLinkShim {

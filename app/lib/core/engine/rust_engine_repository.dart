@@ -202,6 +202,51 @@ class RustEngineRepository implements EngineRepository {
   }
 
   @override
+  ProximityConstants proximityConstants() {
+    final dto = frb.proximityConstants();
+    return ProximityConstants(
+      bleServiceUuid: dto.bleServiceUuid,
+      bleBootstrapCharUuid: dto.bleBootstrapCharUuid,
+      nfcAidHex: dto.nfcAidHex,
+      nfcMimeType: dto.nfcMimeType,
+      bleScanTimeoutSecs: dto.bleScanTimeoutSecs,
+      defaultRssiThresholdDbm: dto.defaultRssiThresholdDbm,
+    );
+  }
+
+  @override
+  Future<List<int>> encodeProximityBootstrap({int ttlSecs = 120}) async {
+    return frb.encodeProximityBootstrap(ttlSecs: BigInt.from(ttlSecs));
+  }
+
+  @override
+  Future<QrPairOutcome> ingestProximityBootstrap({
+    required List<int> cbor,
+    bool trust = false,
+  }) async {
+    final dto = await frb.ingestProximityBootstrap(cbor: cbor, trust: trust);
+    return QrPairOutcome(
+      peer: _mapPeer(dto.peer),
+      hotspot: dto.hotspot == null
+          ? null
+          : HotspotCredentials(
+              ssid: dto.hotspot!.ssid,
+              psk: dto.hotspot!.psk,
+              gateway: dto.hotspot!.gateway,
+              port: dto.hotspot!.port,
+            ),
+    );
+  }
+
+  @override
+  Future<bool> setBatteryTempCelsius(double tempC) {
+    return frb.setBatteryTempCelsius(tempC: tempC);
+  }
+
+  @override
+  Future<bool> isThermalThrottled() => frb.isThermalThrottled();
+
+  @override
   Future<void> setDeviceName(String name) => frb.setDeviceName(name: name);
 
   @override

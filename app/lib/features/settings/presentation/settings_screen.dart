@@ -104,6 +104,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                 ),
               ),
+              const SizedBox(height: 16),
+              const Card(
+                child: ListTile(
+                  leading: Icon(Icons.thermostat_rounded),
+                  title: Text('Thermal backpressure guardrail'),
+                  subtitle: Text(
+                    'Automatically paces chunk streaming by 15% if battery '
+                    'temperature exceeds 42°C (releases below 39°C).',
+                  ),
+                ),
+              ),
             ],
           );
         },

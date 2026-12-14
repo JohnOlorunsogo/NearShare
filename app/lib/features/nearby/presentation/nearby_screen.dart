@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/engine/engine_models.dart';
 import '../../../core/engine/engine_providers.dart';
+import '../../../core/platform/proximity_shim.dart';
 
 /// Primary screen displaying this device's local status and discovered nearby
 /// peers on the local network.
@@ -46,7 +47,9 @@ class NearbyScreen extends ConsumerWidget {
             boot: boot,
             engineVersion: repo.engineVersion(),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 12),
+          const _ProximityControlsCard(),
+          const SizedBox(height: 16),
           Text(
             'Nearby devices',
             style: Theme.of(context).textTheme.titleSmall
@@ -287,6 +290,122 @@ class _PeerTile extends StatelessWidget {
               icon: const Icon(Icons.send_rounded, size: 18),
               label: Text(hasPendingShare ? 'Share' : 'Send'),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ProximityControlsCard extends ConsumerStatefulWidget {
+  const _ProximityControlsCard();
+
+  @override
+  ConsumerState<_ProximityControlsCard> createState() =>
+      _ProximityControlsCardState();
+}
+
+class _ProximityControlsCardState
+    extends ConsumerState<_ProximityControlsCard> {
+  late final ProximityShim _shim;
+  ProximityCapabilities _caps = const ProximityCapabilities.none();
+  bool _bleActive = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _shim = ref.read(proximityShimProvider);
+    _shim.onBleScanStopped = () {
+      if (mounted) setState(() => _bleActive = false);
+    };
+    _shim.onPeerDiscovered = (name, source) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Found $name via ${source.toUpperCase()}')),
+        );
+      }
+    };
+    _loadCaps();
+  }
+
+  @override
+  void dispose() {
+    if (_bleActive) {
+      _shim.stopBleProximity();
+    }
+    super.dispose();
+  }
+
+  Future<void> _loadCaps() async {
+    final caps = await _shim.capabilities();
+    if (mounted) setState(() => _caps = caps);
+  }
+
+  Future<void> _toggleBle() async {
+    try {
+      if (_bleActive) {
+        await _shim.stopBleProximity();
+        if (mounted) setState(() => _bleActive = false);
+      } else {
+        await _shim.startBleProximity();
+        if (mounted) setState(() => _bleActive = true);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('BLE proximity error: $e')));
+      }
+    }
+  }
+
+  Future<void> _tapNfc() async {
+    try {
+      await _shim.startNfcRead();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Hold devices back-to-back (< 4 cm) to pair via NFC'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('NFC error: $e')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_caps.hasAny) return const SizedBox.shrink();
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (_caps.supportsBle)
+              FilledButton.tonalIcon(
+                onPressed: _toggleBle,
+                icon: Icon(
+                  _bleActive
+                      ? Icons.bluetooth_searching_rounded
+                      : Icons.bluetooth_rounded,
+                  size: 18,
+                ),
+                label: Text(
+                  _bleActive ? 'Stop BLE Scan' : 'BLE Proximity (30s)',
+                ),
+              ),
+            if (_caps.supportsNfcRead)
+              OutlinedButton.icon(
+                onPressed: _tapNfc,
+                icon: const Icon(Icons.nfc_rounded, size: 18),
+                label: const Text('Tap NFC'),
+              ),
           ],
         ),
       ),
