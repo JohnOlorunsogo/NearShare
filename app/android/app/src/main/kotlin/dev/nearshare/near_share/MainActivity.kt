@@ -14,9 +14,16 @@ class MainActivity : FlutterActivity() {
     private var multicastLock: WifiManager.MulticastLock? = null
     private var shareChannel: MethodChannel? = null
     private var initialSharedFds: List<Map<String, Any>>? = null
+    private var directLinkController: DirectLinkController? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        directLinkController = DirectLinkController(applicationContext)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "dev.nearshare.app/direct_link",
+        ).setMethodCallHandler(directLinkController)
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -162,6 +169,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        directLinkController?.dispose()
+        directLinkController = null
         if (multicastLock?.isHeld == true) {
             multicastLock?.release()
         }
