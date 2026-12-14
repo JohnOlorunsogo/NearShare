@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/engine/engine_models.dart';
 import '../../../core/engine/engine_providers.dart';
+import '../../../core/engine/engine_repository.dart';
 import 'qr_matrix_view.dart';
 
 /// Out-of-band pairing screen supporting QR Code and 6-Digit SPAKE2 PIN pairing
@@ -19,6 +20,7 @@ class PairScreen extends ConsumerStatefulWidget {
 class _PairScreenState extends ConsumerState<PairScreen>
     with SingleTickerProviderStateMixin {
   late final _tabs = TabController(length: 2, vsync: this);
+  late final EngineRepository _repo;
   final _uriController = TextEditingController();
   final _addrController = TextEditingController();
   final _pinController = TextEditingController();
@@ -32,13 +34,14 @@ class _PairScreenState extends ConsumerState<PairScreen>
   @override
   void initState() {
     super.initState();
+    _repo = ref.read(engineRepositoryProvider);
     _refreshQr();
   }
 
   @override
   void dispose() {
     if (_pinInfo != null) {
-      ref.read(engineRepositoryProvider).stopPinPairing();
+      _repo.stopPinPairing();
     }
     _tabs.dispose();
     _uriController.dispose();
