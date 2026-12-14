@@ -174,7 +174,7 @@ class FakeEngineRepository implements EngineRepository {
   @override
   Future<PinPairingInfo> startPinPairing({int ttlSecs = 300}) async {
     return const PinPairingInfo(
-      pin: '849 201',
+      pin: '731 592',
       addrs: ['192.168.1.10:52188'],
       expiresAtEpochSec: 2000000000,
     );

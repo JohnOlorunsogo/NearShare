@@ -187,7 +187,8 @@ void main() {
     await tester.tap(find.text('Generate 6-digit PIN'));
     await tester.pumpAndSettle();
 
-    expect(find.text('849 201'), findsOneWidget);
+    expect(find.text('731 592'), findsOneWidget);
+    expect(find.text('Stop PIN window'), findsOneWidget);
   });
 }
 
