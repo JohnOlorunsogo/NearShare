@@ -83,7 +83,9 @@ class DirectLinkShim {
   Future<void> stopLocalHotspot() async {
     try {
       await _channel.invokeMethod<void>('stopLocalHotspot');
-    } on MissingPluginException {}
+    } on MissingPluginException {
+      // Unsupported platform; nothing to stop.
+    }
   }
 
   Future<DirectLinkHostSession> startWifiDirectGroup() async {
@@ -107,7 +109,9 @@ class DirectLinkShim {
   Future<void> stopWifiDirectGroup() async {
     try {
       await _channel.invokeMethod<void>('stopWifiDirectGroup');
-    } on MissingPluginException {}
+    } on MissingPluginException {
+      // Unsupported platform; nothing to stop.
+    }
   }
 
   Future<bool> joinHotspot({required String ssid, required String psk}) async {
@@ -121,7 +125,9 @@ class DirectLinkShim {
   Future<void> disconnectHotspot() async {
     try {
       await _channel.invokeMethod<void>('disconnectHotspot');
-    } on MissingPluginException {}
+    } on MissingPluginException {
+      // Unsupported platform; nothing to disconnect.
+    }
   }
 }
 
