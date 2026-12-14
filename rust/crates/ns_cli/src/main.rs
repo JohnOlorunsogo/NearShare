@@ -151,6 +151,9 @@ async fn main() -> Result<()> {
                             EngineEvent::PeerLost(id) => {
                                 info!(%id, "peer lost");
                             }
+                            EngineEvent::PeerPaired { peer_id, peer_name } => {
+                                println!("[PAIRED] Trusted '{peer_name}' ({peer_id})");
+                            }
                         }
                     }
                 }
