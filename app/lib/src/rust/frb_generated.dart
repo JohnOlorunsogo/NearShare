@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1472748421;
+  int get rustContentHash => 94758419;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -87,6 +87,13 @@ abstract class RustLibApi extends BaseApi {
     required bool trust,
   });
 
+  Future<PairingQrDto> crateApiEngineCreateHotspotPairingQr({
+    required String ssid,
+    required String psk,
+    required String gateway,
+    required BigInt ttlSecs,
+  });
+
   Future<PairingQrDto> crateApiEngineCreatePairingQr({required BigInt ttlSecs});
 
   String crateApiEngineEngineVersion();
@@ -100,6 +107,11 @@ abstract class RustLibApi extends BaseApi {
   Future<List<PeerDto>> crateApiEngineNearbyPeers();
 
   Future<PeerDto> crateApiEnginePairFromQr({
+    required String uri,
+    required bool trust,
+  });
+
+  Future<QrPairOutcomeDto> crateApiEnginePairFromQrDetailed({
     required String uri,
     required bool trust,
   });
@@ -246,6 +258,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<PairingQrDto> crateApiEngineCreateHotspotPairingQr({
+    required String ssid,
+    required String psk,
+    required String gateway,
+    required BigInt ttlSecs,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(ssid, serializer);
+          sse_encode_String(psk, serializer);
+          sse_encode_String(gateway, serializer);
+          sse_encode_u_64(ttlSecs, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 3,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_pairing_qr_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiEngineCreateHotspotPairingQrConstMeta,
+        argValues: [ssid, psk, gateway, ttlSecs],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineCreateHotspotPairingQrConstMeta =>
+      const TaskConstMeta(
+        debugName: "create_hotspot_pairing_qr",
+        argNames: ["ssid", "psk", "gateway", "ttlSecs"],
+      );
+
+  @override
   Future<PairingQrDto> crateApiEngineCreatePairingQr({
     required BigInt ttlSecs,
   }) {
@@ -257,7 +308,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 4,
             port: port_,
           );
         },
@@ -284,7 +335,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -309,7 +360,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 6,
             port: port_,
           );
         },
@@ -339,7 +390,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 7,
             port: port_,
           );
         },
@@ -366,7 +417,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 8,
             port: port_,
           );
         },
@@ -398,7 +449,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 9,
             port: port_,
           );
         },
@@ -419,6 +470,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<QrPairOutcomeDto> crateApiEnginePairFromQrDetailed({
+    required String uri,
+    required bool trust,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(uri, serializer);
+          sse_encode_bool(trust, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 10,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_qr_pair_outcome_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiEnginePairFromQrDetailedConstMeta,
+        argValues: [uri, trust],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEnginePairFromQrDetailedConstMeta =>
+      const TaskConstMeta(
+        debugName: "pair_from_qr_detailed",
+        argNames: ["uri", "trust"],
+      );
+
+  @override
   Future<PeerDto> crateApiEnginePairWithPin({
     required String addr,
     required String pin,
@@ -434,7 +520,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 11,
             port: port_,
           );
         },
@@ -474,7 +560,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 12,
             port: port_,
           );
         },
@@ -505,7 +591,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 13,
             port: port_,
           );
         },
@@ -540,7 +626,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 14,
             port: port_,
           );
         },
@@ -574,7 +660,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 15,
             port: port_,
           );
         },
@@ -608,7 +694,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 16,
             port: port_,
           );
         },
@@ -640,7 +726,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 17,
             port: port_,
           );
         },
@@ -670,7 +756,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 18,
             port: port_,
           );
         },
@@ -701,7 +787,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 19,
             port: port_,
           );
         },
@@ -733,7 +819,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 20,
             port: port_,
           );
         },
@@ -762,7 +848,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 21,
             port: port_,
           );
         },
@@ -804,7 +890,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 22,
             port: port_,
           );
         },
@@ -852,7 +938,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 23,
             port: port_,
           );
         },
@@ -882,7 +968,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 24,
             port: port_,
           );
         },
@@ -912,7 +998,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 23,
+              funcId: 25,
               port: port_,
             );
           },
@@ -965,6 +1051,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  HotspotCredentialsDto dco_decode_box_autoadd_hotspot_credentials_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_hotspot_credentials_dto(raw);
+  }
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_i_64(raw);
@@ -974,6 +1068,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PeerDto dco_decode_box_autoadd_peer_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_peer_dto(raw);
+  }
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
   }
 
   @protected
@@ -1046,6 +1146,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       name: dco_decode_String(arr[1]),
       size: dco_decode_u_64(arr[2]),
       mime: dco_decode_opt_String(arr[3]),
+    );
+  }
+
+  @protected
+  HotspotCredentialsDto dco_decode_hotspot_credentials_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return HotspotCredentialsDto(
+      ssid: dco_decode_String(arr[0]),
+      psk: dco_decode_String(arr[1]),
+      gateway: dco_decode_String(arr[2]),
+      port: dco_decode_u_16(arr[3]),
     );
   }
 
@@ -1150,6 +1264,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  HotspotCredentialsDto? dco_decode_opt_box_autoadd_hotspot_credentials_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_hotspot_credentials_dto(raw);
+  }
+
+  @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_i_64(raw);
@@ -1162,17 +1286,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
+  }
+
+  @protected
+  List<bool>? dco_decode_opt_list_bool(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_bool(raw);
+  }
+
+  @protected
   PairingQrDto dco_decode_pairing_qr_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return PairingQrDto(
       uri: dco_decode_String(arr[0]),
       qrSize: dco_decode_u_32(arr[1]),
       qrModules: dco_decode_list_bool(arr[2]),
       addrs: dco_decode_list_String(arr[3]),
       expiresAt: dco_decode_i_64(arr[4]),
+      wifiQrUri: dco_decode_opt_String(arr[5]),
+      wifiQrSize: dco_decode_opt_box_autoadd_u_32(arr[6]),
+      wifiQrModules: dco_decode_opt_list_bool(arr[7]),
     );
   }
 
@@ -1202,6 +1341,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       pin: dco_decode_String(arr[0]),
       addrs: dco_decode_list_String(arr[1]),
       expiresAt: dco_decode_i_64(arr[2]),
+    );
+  }
+
+  @protected
+  QrPairOutcomeDto dco_decode_qr_pair_outcome_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return QrPairOutcomeDto(
+      peer: dco_decode_peer_dto(arr[0]),
+      hotspot: dco_decode_opt_box_autoadd_hotspot_credentials_dto(arr[1]),
     );
   }
 
@@ -1306,6 +1457,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  HotspotCredentialsDto sse_decode_box_autoadd_hotspot_credentials_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_hotspot_credentials_dto(deserializer));
+  }
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_i_64(deserializer));
@@ -1315,6 +1474,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PeerDto sse_decode_box_autoadd_peer_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_peer_dto(deserializer));
+  }
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_u_32(deserializer));
   }
 
   @protected
@@ -1401,6 +1566,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       name: var_name,
       size: var_size,
       mime: var_mime,
+    );
+  }
+
+  @protected
+  HotspotCredentialsDto sse_decode_hotspot_credentials_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_ssid = sse_decode_String(deserializer);
+    var var_psk = sse_decode_String(deserializer);
+    var var_gateway = sse_decode_String(deserializer);
+    var var_port = sse_decode_u_16(deserializer);
+    return HotspotCredentialsDto(
+      ssid: var_ssid,
+      psk: var_psk,
+      gateway: var_gateway,
+      port: var_port,
     );
   }
 
@@ -1576,6 +1758,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  HotspotCredentialsDto? sse_decode_opt_box_autoadd_hotspot_credentials_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_hotspot_credentials_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -1598,6 +1793,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_u_32(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  List<bool>? sse_decode_opt_list_bool(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_bool(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   PairingQrDto sse_decode_pairing_qr_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_uri = sse_decode_String(deserializer);
@@ -1605,12 +1822,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_qrModules = sse_decode_list_bool(deserializer);
     var var_addrs = sse_decode_list_String(deserializer);
     var var_expiresAt = sse_decode_i_64(deserializer);
+    var var_wifiQrUri = sse_decode_opt_String(deserializer);
+    var var_wifiQrSize = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_wifiQrModules = sse_decode_opt_list_bool(deserializer);
     return PairingQrDto(
       uri: var_uri,
       qrSize: var_qrSize,
       qrModules: var_qrModules,
       addrs: var_addrs,
       expiresAt: var_expiresAt,
+      wifiQrUri: var_wifiQrUri,
+      wifiQrSize: var_wifiQrSize,
+      wifiQrModules: var_wifiQrModules,
     );
   }
 
@@ -1644,6 +1867,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       addrs: var_addrs,
       expiresAt: var_expiresAt,
     );
+  }
+
+  @protected
+  QrPairOutcomeDto sse_decode_qr_pair_outcome_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_peer = sse_decode_peer_dto(deserializer);
+    var var_hotspot = sse_decode_opt_box_autoadd_hotspot_credentials_dto(
+      deserializer,
+    );
+    return QrPairOutcomeDto(peer: var_peer, hotspot: var_hotspot);
   }
 
   @protected
@@ -1768,6 +2003,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_hotspot_credentials_dto(
+    HotspotCredentialsDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_hotspot_credentials_dto(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
     SseSerializer serializer,
@@ -1780,6 +2024,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_box_autoadd_peer_dto(PeerDto self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_peer_dto(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self, serializer);
   }
 
   @protected
@@ -1842,6 +2092,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.name, serializer);
     sse_encode_u_64(self.size, serializer);
     sse_encode_opt_String(self.mime, serializer);
+  }
+
+  @protected
+  void sse_encode_hotspot_credentials_dto(
+    HotspotCredentialsDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.ssid, serializer);
+    sse_encode_String(self.psk, serializer);
+    sse_encode_String(self.gateway, serializer);
+    sse_encode_u_16(self.port, serializer);
   }
 
   @protected
@@ -2000,6 +2262,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_hotspot_credentials_dto(
+    HotspotCredentialsDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_hotspot_credentials_dto(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_i_64(
     PlatformInt64? self,
     SseSerializer serializer,
@@ -2026,6 +2301,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_u_32(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_list_bool(List<bool>? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_bool(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_pairing_qr_dto(PairingQrDto self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.uri, serializer);
@@ -2033,6 +2328,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_bool(self.qrModules, serializer);
     sse_encode_list_String(self.addrs, serializer);
     sse_encode_i_64(self.expiresAt, serializer);
+    sse_encode_opt_String(self.wifiQrUri, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.wifiQrSize, serializer);
+    sse_encode_opt_list_bool(self.wifiQrModules, serializer);
   }
 
   @protected
@@ -2055,6 +2353,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.pin, serializer);
     sse_encode_list_String(self.addrs, serializer);
     sse_encode_i_64(self.expiresAt, serializer);
+  }
+
+  @protected
+  void sse_encode_qr_pair_outcome_dto(
+    QrPairOutcomeDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_peer_dto(self.peer, serializer);
+    sse_encode_opt_box_autoadd_hotspot_credentials_dto(
+      self.hotspot,
+      serializer,
+    );
   }
 
   @protected

@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
                     default_rust_auto_opaque = RustAutoOpaqueMoi,
                 );
                 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-                pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1472748421;
+                pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 94758419;
             
 
 // Section: executor
@@ -66,6 +66,18 @@ let api_matches = <bool>::sse_decode(&mut deserializer);
 let api_trust = <bool>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
                     transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>((move || async move {
                          let output_ok = crate::api::engine::confirm_sas(api_session_id, api_matches, api_trust).await?;   std::result::Result::Ok(output_ok)
+                    })().await)
+                } })
+            }fn wire__crate__api__engine__create_hotspot_pairing_qr_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
+                FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec,_,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "create_hotspot_pairing_qr", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_ssid = <String>::sse_decode(&mut deserializer);
+let api_psk = <String>::sse_decode(&mut deserializer);
+let api_gateway = <String>::sse_decode(&mut deserializer);
+let api_ttl_secs = <u64>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
+                    transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>((move || async move {
+                         let output_ok = crate::api::engine::create_hotspot_pairing_qr(api_ssid, api_psk, api_gateway, api_ttl_secs).await?;   std::result::Result::Ok(output_ok)
                     })().await)
                 } })
             }fn wire__crate__api__engine__create_pairing_qr_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
@@ -120,6 +132,16 @@ let api_trust = <bool>::sse_decode(&mut deserializer);deserializer.end(); move |
 let api_trust = <bool>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
                     transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>((move || async move {
                          let output_ok = crate::api::engine::pair_from_qr(api_uri, api_trust).await?;   std::result::Result::Ok(output_ok)
+                    })().await)
+                } })
+            }fn wire__crate__api__engine__pair_from_qr_detailed_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
+                FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec,_,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "pair_from_qr_detailed", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_uri = <String>::sse_decode(&mut deserializer);
+let api_trust = <bool>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
+                    transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>((move || async move {
+                         let output_ok = crate::api::engine::pair_from_qr_detailed(api_uri, api_trust).await?;   std::result::Result::Ok(output_ok)
                     })().await)
                 } })
             }fn wire__crate__api__engine__pair_with_pin_impl(port_: flutter_rust_bridge::for_generated::MessagePort,ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,rust_vec_len_: i32,data_len_: i32)  {
@@ -364,6 +386,15 @@ let mut var_mime = <Option<String>>::sse_decode(deserializer);
 return crate::api::engine::FileMetaDto{id: var_id, name: var_name, size: var_size, mime: var_mime};}
                 }
                 
+                impl SseDecode for crate::api::engine::HotspotCredentialsDto {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {let mut var_ssid = <String>::sse_decode(deserializer);
+let mut var_psk = <String>::sse_decode(deserializer);
+let mut var_gateway = <String>::sse_decode(deserializer);
+let mut var_port = <u16>::sse_decode(deserializer);
+return crate::api::engine::HotspotCredentialsDto{ssid: var_ssid, psk: var_psk, gateway: var_gateway, port: var_port};}
+                }
+                
                 impl SseDecode for i32 {
                     // Codec=Sse (Serialization based), see doc to use other codecs
                     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {deserializer.cursor.read_i32::<NativeEndian>().unwrap()}
@@ -475,6 +506,15 @@ return crate::api::engine::KnownDeviceDto{id: var_id, pubkey_hex: var_pubkeyHex,
             }}
                 }
                 
+                impl SseDecode for Option<crate::api::engine::HotspotCredentialsDto> {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {if (<bool>::sse_decode(deserializer)) {
+                return Some(<crate::api::engine::HotspotCredentialsDto>::sse_decode(deserializer));
+            } else {
+                return None;
+            }}
+                }
+                
                 impl SseDecode for Option<i64> {
                     // Codec=Sse (Serialization based), see doc to use other codecs
                     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {if (<bool>::sse_decode(deserializer)) {
@@ -493,6 +533,24 @@ return crate::api::engine::KnownDeviceDto{id: var_id, pubkey_hex: var_pubkeyHex,
             }}
                 }
                 
+                impl SseDecode for Option<u32> {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {if (<bool>::sse_decode(deserializer)) {
+                return Some(<u32>::sse_decode(deserializer));
+            } else {
+                return None;
+            }}
+                }
+                
+                impl SseDecode for Option<Vec<bool>> {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {if (<bool>::sse_decode(deserializer)) {
+                return Some(<Vec<bool>>::sse_decode(deserializer));
+            } else {
+                return None;
+            }}
+                }
+                
                 impl SseDecode for crate::api::engine::PairingQrDto {
                     // Codec=Sse (Serialization based), see doc to use other codecs
                     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {let mut var_uri = <String>::sse_decode(deserializer);
@@ -500,7 +558,10 @@ let mut var_qrSize = <u32>::sse_decode(deserializer);
 let mut var_qrModules = <Vec<bool>>::sse_decode(deserializer);
 let mut var_addrs = <Vec<String>>::sse_decode(deserializer);
 let mut var_expiresAt = <i64>::sse_decode(deserializer);
-return crate::api::engine::PairingQrDto{uri: var_uri, qr_size: var_qrSize, qr_modules: var_qrModules, addrs: var_addrs, expires_at: var_expiresAt};}
+let mut var_wifiQrUri = <Option<String>>::sse_decode(deserializer);
+let mut var_wifiQrSize = <Option<u32>>::sse_decode(deserializer);
+let mut var_wifiQrModules = <Option<Vec<bool>>>::sse_decode(deserializer);
+return crate::api::engine::PairingQrDto{uri: var_uri, qr_size: var_qrSize, qr_modules: var_qrModules, addrs: var_addrs, expires_at: var_expiresAt, wifi_qr_uri: var_wifiQrUri, wifi_qr_size: var_wifiQrSize, wifi_qr_modules: var_wifiQrModules};}
                 }
                 
                 impl SseDecode for crate::api::engine::PeerDto {
@@ -520,6 +581,13 @@ return crate::api::engine::PeerDto{id: var_id, pubkey_hex: var_pubkeyHex, name: 
 let mut var_addrs = <Vec<String>>::sse_decode(deserializer);
 let mut var_expiresAt = <i64>::sse_decode(deserializer);
 return crate::api::engine::PinPairingDto{pin: var_pin, addrs: var_addrs, expires_at: var_expiresAt};}
+                }
+                
+                impl SseDecode for crate::api::engine::QrPairOutcomeDto {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {let mut var_peer = <crate::api::engine::PeerDto>::sse_decode(deserializer);
+let mut var_hotspot = <Option<crate::api::engine::HotspotCredentialsDto>>::sse_decode(deserializer);
+return crate::api::engine::QrPairOutcomeDto{peer: var_peer, hotspot: var_hotspot};}
                 }
                 
                 impl SseDecode for crate::api::engine::TransferFileDto {
@@ -583,26 +651,28 @@ return crate::api::engine::TransferRecordDto{id: var_id, peer_id: var_peerId, pe
                     match func_id {
                         1 => wire__crate__api__engine__cancel_transfer_impl(port, ptr, rust_vec_len, data_len),
 2 => wire__crate__api__engine__confirm_sas_impl(port, ptr, rust_vec_len, data_len),
-3 => wire__crate__api__engine__create_pairing_qr_impl(port, ptr, rust_vec_len, data_len),
-5 => wire__crate__api__engine__get_devices_impl(port, ptr, rust_vec_len, data_len),
-6 => wire__crate__api__engine__get_history_impl(port, ptr, rust_vec_len, data_len),
-7 => wire__crate__api__engine__nearby_peers_impl(port, ptr, rust_vec_len, data_len),
-8 => wire__crate__api__engine__pair_from_qr_impl(port, ptr, rust_vec_len, data_len),
-9 => wire__crate__api__engine__pair_with_pin_impl(port, ptr, rust_vec_len, data_len),
-10 => wire__crate__api__engine__push_external_peer_impl(port, ptr, rust_vec_len, data_len),
-11 => wire__crate__api__engine__remove_external_peer_impl(port, ptr, rust_vec_len, data_len),
-12 => wire__crate__api__engine__rename_device_impl(port, ptr, rust_vec_len, data_len),
-13 => wire__crate__api__engine__respond_offer_impl(port, ptr, rust_vec_len, data_len),
-14 => wire__crate__api__engine__send_fds_impl(port, ptr, rust_vec_len, data_len),
-15 => wire__crate__api__engine__send_files_impl(port, ptr, rust_vec_len, data_len),
-16 => wire__crate__api__engine__set_auto_accept_trusted_impl(port, ptr, rust_vec_len, data_len),
-17 => wire__crate__api__engine__set_device_name_impl(port, ptr, rust_vec_len, data_len),
-18 => wire__crate__api__engine__set_trusted_impl(port, ptr, rust_vec_len, data_len),
-19 => wire__crate__api__engine__shutdown_engine_impl(port, ptr, rust_vec_len, data_len),
-20 => wire__crate__api__engine__start_engine_impl(port, ptr, rust_vec_len, data_len),
-21 => wire__crate__api__engine__start_pin_pairing_impl(port, ptr, rust_vec_len, data_len),
-22 => wire__crate__api__engine__stop_pin_pairing_impl(port, ptr, rust_vec_len, data_len),
-23 => wire__crate__api__engine__subscribe_events_impl(port, ptr, rust_vec_len, data_len),
+3 => wire__crate__api__engine__create_hotspot_pairing_qr_impl(port, ptr, rust_vec_len, data_len),
+4 => wire__crate__api__engine__create_pairing_qr_impl(port, ptr, rust_vec_len, data_len),
+6 => wire__crate__api__engine__get_devices_impl(port, ptr, rust_vec_len, data_len),
+7 => wire__crate__api__engine__get_history_impl(port, ptr, rust_vec_len, data_len),
+8 => wire__crate__api__engine__nearby_peers_impl(port, ptr, rust_vec_len, data_len),
+9 => wire__crate__api__engine__pair_from_qr_impl(port, ptr, rust_vec_len, data_len),
+10 => wire__crate__api__engine__pair_from_qr_detailed_impl(port, ptr, rust_vec_len, data_len),
+11 => wire__crate__api__engine__pair_with_pin_impl(port, ptr, rust_vec_len, data_len),
+12 => wire__crate__api__engine__push_external_peer_impl(port, ptr, rust_vec_len, data_len),
+13 => wire__crate__api__engine__remove_external_peer_impl(port, ptr, rust_vec_len, data_len),
+14 => wire__crate__api__engine__rename_device_impl(port, ptr, rust_vec_len, data_len),
+15 => wire__crate__api__engine__respond_offer_impl(port, ptr, rust_vec_len, data_len),
+16 => wire__crate__api__engine__send_fds_impl(port, ptr, rust_vec_len, data_len),
+17 => wire__crate__api__engine__send_files_impl(port, ptr, rust_vec_len, data_len),
+18 => wire__crate__api__engine__set_auto_accept_trusted_impl(port, ptr, rust_vec_len, data_len),
+19 => wire__crate__api__engine__set_device_name_impl(port, ptr, rust_vec_len, data_len),
+20 => wire__crate__api__engine__set_trusted_impl(port, ptr, rust_vec_len, data_len),
+21 => wire__crate__api__engine__shutdown_engine_impl(port, ptr, rust_vec_len, data_len),
+22 => wire__crate__api__engine__start_engine_impl(port, ptr, rust_vec_len, data_len),
+23 => wire__crate__api__engine__start_pin_pairing_impl(port, ptr, rust_vec_len, data_len),
+24 => wire__crate__api__engine__stop_pin_pairing_impl(port, ptr, rust_vec_len, data_len),
+25 => wire__crate__api__engine__subscribe_events_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
                 }
@@ -615,7 +685,7 @@ return crate::api::engine::TransferRecordDto{id: var_id, peer_id: var_peerId, pe
                 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
                     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
                     match func_id {
-                        4 => wire__crate__api__engine__engine_version_impl(ptr, rust_vec_len, data_len),
+                        5 => wire__crate__api__engine__engine_version_impl(ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
                 }
@@ -724,6 +794,23 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::engine::FileMetaDto> for crat
             }
         }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+            impl flutter_rust_bridge::IntoDart for crate::api::engine::HotspotCredentialsDto {
+                fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+                    [
+                    self.ssid.into_into_dart().into_dart(),
+self.psk.into_into_dart().into_dart(),
+self.gateway.into_into_dart().into_dart(),
+self.port.into_into_dart().into_dart()
+                ].into_dart()
+                }
+            }
+            impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::engine::HotspotCredentialsDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::engine::HotspotCredentialsDto> for crate::api::engine::HotspotCredentialsDto {
+            fn into_into_dart(self) -> crate::api::engine::HotspotCredentialsDto {
+                self
+            }
+        }
+// Codec=Dco (DartCObject based), see doc to use other codecs
             impl flutter_rust_bridge::IntoDart for crate::api::engine::KnownDeviceDto {
                 fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
                     [
@@ -750,7 +837,10 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::engine::KnownDeviceDto> for c
 self.qr_size.into_into_dart().into_dart(),
 self.qr_modules.into_into_dart().into_dart(),
 self.addrs.into_into_dart().into_dart(),
-self.expires_at.into_into_dart().into_dart()
+self.expires_at.into_into_dart().into_dart(),
+self.wifi_qr_uri.into_into_dart().into_dart(),
+self.wifi_qr_size.into_into_dart().into_dart(),
+self.wifi_qr_modules.into_into_dart().into_dart()
                 ].into_dart()
                 }
             }
@@ -792,6 +882,21 @@ self.expires_at.into_into_dart().into_dart()
             impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::engine::PinPairingDto {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::engine::PinPairingDto> for crate::api::engine::PinPairingDto {
             fn into_into_dart(self) -> crate::api::engine::PinPairingDto {
+                self
+            }
+        }
+// Codec=Dco (DartCObject based), see doc to use other codecs
+            impl flutter_rust_bridge::IntoDart for crate::api::engine::QrPairOutcomeDto {
+                fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+                    [
+                    self.peer.into_into_dart().into_dart(),
+self.hotspot.into_into_dart().into_dart()
+                ].into_dart()
+                }
+            }
+            impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::engine::QrPairOutcomeDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::engine::QrPairOutcomeDto> for crate::api::engine::QrPairOutcomeDto {
+            fn into_into_dart(self) -> crate::api::engine::QrPairOutcomeDto {
                 self
             }
         }
@@ -913,6 +1018,14 @@ crate::api::engine::EngineEventKind::PeerPaired => { 6 }
 <Option<String>>::sse_encode(self.mime, serializer);}
                 }
                 
+                impl SseEncode for crate::api::engine::HotspotCredentialsDto {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<String>::sse_encode(self.ssid, serializer);
+<String>::sse_encode(self.psk, serializer);
+<String>::sse_encode(self.gateway, serializer);
+<u16>::sse_encode(self.port, serializer);}
+                }
+                
                 impl SseEncode for i32 {
                     // Codec=Sse (Serialization based), see doc to use other codecs
                     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {serializer.cursor.write_i32::<NativeEndian>(self).unwrap();}
@@ -1003,6 +1116,14 @@ crate::api::engine::EngineEventKind::PeerPaired => { 6 }
                 }}
                 }
                 
+                impl SseEncode for Option<crate::api::engine::HotspotCredentialsDto> {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<bool>::sse_encode(self.is_some(), serializer);
+                if let Some(value) = self {
+                    <crate::api::engine::HotspotCredentialsDto>::sse_encode(value, serializer);
+                }}
+                }
+                
                 impl SseEncode for Option<i64> {
                     // Codec=Sse (Serialization based), see doc to use other codecs
                     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<bool>::sse_encode(self.is_some(), serializer);
@@ -1019,13 +1140,32 @@ crate::api::engine::EngineEventKind::PeerPaired => { 6 }
                 }}
                 }
                 
+                impl SseEncode for Option<u32> {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<bool>::sse_encode(self.is_some(), serializer);
+                if let Some(value) = self {
+                    <u32>::sse_encode(value, serializer);
+                }}
+                }
+                
+                impl SseEncode for Option<Vec<bool>> {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<bool>::sse_encode(self.is_some(), serializer);
+                if let Some(value) = self {
+                    <Vec<bool>>::sse_encode(value, serializer);
+                }}
+                }
+                
                 impl SseEncode for crate::api::engine::PairingQrDto {
                     // Codec=Sse (Serialization based), see doc to use other codecs
                     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<String>::sse_encode(self.uri, serializer);
 <u32>::sse_encode(self.qr_size, serializer);
 <Vec<bool>>::sse_encode(self.qr_modules, serializer);
 <Vec<String>>::sse_encode(self.addrs, serializer);
-<i64>::sse_encode(self.expires_at, serializer);}
+<i64>::sse_encode(self.expires_at, serializer);
+<Option<String>>::sse_encode(self.wifi_qr_uri, serializer);
+<Option<u32>>::sse_encode(self.wifi_qr_size, serializer);
+<Option<Vec<bool>>>::sse_encode(self.wifi_qr_modules, serializer);}
                 }
                 
                 impl SseEncode for crate::api::engine::PeerDto {
@@ -1043,6 +1183,12 @@ crate::api::engine::EngineEventKind::PeerPaired => { 6 }
                     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<String>::sse_encode(self.pin, serializer);
 <Vec<String>>::sse_encode(self.addrs, serializer);
 <i64>::sse_encode(self.expires_at, serializer);}
+                }
+                
+                impl SseEncode for crate::api::engine::QrPairOutcomeDto {
+                    // Codec=Sse (Serialization based), see doc to use other codecs
+                    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {<crate::api::engine::PeerDto>::sse_encode(self.peer, serializer);
+<Option<crate::api::engine::HotspotCredentialsDto>>::sse_encode(self.hotspot, serializer);}
                 }
                 
                 impl SseEncode for crate::api::engine::TransferFileDto {

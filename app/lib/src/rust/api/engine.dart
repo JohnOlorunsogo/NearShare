@@ -87,8 +87,28 @@ Future<void> renameDevice({required String deviceId, required String name}) =>
 Future<PairingQrDto> createPairingQr({required BigInt ttlSecs}) =>
     RustLib.instance.api.crateApiEngineCreatePairingQr(ttlSecs: ttlSecs);
 
+Future<PairingQrDto> createHotspotPairingQr({
+  required String ssid,
+  required String psk,
+  required String gateway,
+  required BigInt ttlSecs,
+}) => RustLib.instance.api.crateApiEngineCreateHotspotPairingQr(
+  ssid: ssid,
+  psk: psk,
+  gateway: gateway,
+  ttlSecs: ttlSecs,
+);
+
 Future<PeerDto> pairFromQr({required String uri, required bool trust}) =>
     RustLib.instance.api.crateApiEnginePairFromQr(uri: uri, trust: trust);
+
+Future<QrPairOutcomeDto> pairFromQrDetailed({
+  required String uri,
+  required bool trust,
+}) => RustLib.instance.api.crateApiEnginePairFromQrDetailed(
+  uri: uri,
+  trust: trust,
+);
 
 Future<PinPairingDto> startPinPairing({required BigInt ttlSecs}) =>
     RustLib.instance.api.crateApiEngineStartPinPairing(ttlSecs: ttlSecs);
@@ -308,6 +328,35 @@ class FileMetaDto {
           mime == other.mime;
 }
 
+/// Ephemeral Wi-Fi hotspot or Wi-Fi Direct credentials embedded in a QR code.
+class HotspotCredentialsDto {
+  final String ssid;
+  final String psk;
+  final String gateway;
+  final int port;
+
+  const HotspotCredentialsDto({
+    required this.ssid,
+    required this.psk,
+    required this.gateway,
+    required this.port,
+  });
+
+  @override
+  int get hashCode =>
+      ssid.hashCode ^ psk.hashCode ^ gateway.hashCode ^ port.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HotspotCredentialsDto &&
+          runtimeType == other.runtimeType &&
+          ssid == other.ssid &&
+          psk == other.psk &&
+          gateway == other.gateway &&
+          port == other.port;
+}
+
 /// Persisted device DTO.
 class KnownDeviceDto {
   final String id;
@@ -355,6 +404,9 @@ class PairingQrDto {
   final List<bool> qrModules;
   final List<String> addrs;
   final PlatformInt64 expiresAt;
+  final String? wifiQrUri;
+  final int? wifiQrSize;
+  final List<bool>? wifiQrModules;
 
   const PairingQrDto({
     required this.uri,
@@ -362,6 +414,9 @@ class PairingQrDto {
     required this.qrModules,
     required this.addrs,
     required this.expiresAt,
+    this.wifiQrUri,
+    this.wifiQrSize,
+    this.wifiQrModules,
   });
 
   @override
@@ -370,7 +425,10 @@ class PairingQrDto {
       qrSize.hashCode ^
       qrModules.hashCode ^
       addrs.hashCode ^
-      expiresAt.hashCode;
+      expiresAt.hashCode ^
+      wifiQrUri.hashCode ^
+      wifiQrSize.hashCode ^
+      wifiQrModules.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -381,7 +439,10 @@ class PairingQrDto {
           qrSize == other.qrSize &&
           qrModules == other.qrModules &&
           addrs == other.addrs &&
-          expiresAt == other.expiresAt;
+          expiresAt == other.expiresAt &&
+          wifiQrUri == other.wifiQrUri &&
+          wifiQrSize == other.wifiQrSize &&
+          wifiQrModules == other.wifiQrModules;
 }
 
 /// Discovered peer DTO exposed to Dart.
@@ -447,6 +508,25 @@ class PinPairingDto {
           pin == other.pin &&
           addrs == other.addrs &&
           expiresAt == other.expiresAt;
+}
+
+/// Result of decoding a pairing QR URI (peer + optional hotspot credentials).
+class QrPairOutcomeDto {
+  final PeerDto peer;
+  final HotspotCredentialsDto? hotspot;
+
+  const QrPairOutcomeDto({required this.peer, this.hotspot});
+
+  @override
+  int get hashCode => peer.hashCode ^ hotspot.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is QrPairOutcomeDto &&
+          runtimeType == other.runtimeType &&
+          peer == other.peer &&
+          hotspot == other.hotspot;
 }
 
 /// Persisted file record within a transfer.

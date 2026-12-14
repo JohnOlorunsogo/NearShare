@@ -160,6 +160,14 @@ pub enum EngineEventKind {
     PeerPaired,
 }
 
+/// Ephemeral Wi-Fi hotspot or Wi-Fi Direct credentials embedded in a QR code.
+pub struct HotspotCredentialsDto {
+    pub ssid: String,
+    pub psk: String,
+    pub gateway: String,
+    pub port: u16,
+}
+
 /// QR code pairing payload + pre-rendered boolean matrix generated in Rust.
 pub struct PairingQrDto {
     pub uri: String,
@@ -167,6 +175,15 @@ pub struct PairingQrDto {
     pub qr_modules: Vec<bool>,
     pub addrs: Vec<String>,
     pub expires_at: i64,
+    pub wifi_qr_uri: Option<String>,
+    pub wifi_qr_size: Option<u32>,
+    pub wifi_qr_modules: Option<Vec<bool>>,
+}
+
+/// Result of decoding a pairing QR URI (peer + optional hotspot credentials).
+pub struct QrPairOutcomeDto {
+    pub peer: PeerDto,
+    pub hotspot: Option<HotspotCredentialsDto>,
 }
 
 /// Active 6-digit PIN pairing window info.
@@ -445,6 +462,31 @@ pub async fn create_pairing_qr(ttl_secs: u64) -> Result<PairingQrDto> {
         qr_modules: info.qr.modules,
         addrs: info.addrs,
         expires_at: info.expires_at,
+        wifi_qr_uri: None,
+        wifi_qr_size: None,
+        wifi_qr_modules: None,
+    })
+}
+
+pub async fn create_hotspot_pairing_qr(
+    ssid: String,
+    psk: String,
+    gateway: String,
+    ttl_secs: u64,
+) -> Result<PairingQrDto> {
+    let engine = current_engine().await?;
+    let info = engine
+        .create_hotspot_pairing_qr(ssid, psk, gateway, ttl_secs)
+        .await?;
+    Ok(PairingQrDto {
+        uri: info.uri,
+        qr_size: info.qr.size,
+        qr_modules: info.qr.modules,
+        addrs: info.addrs,
+        expires_at: info.expires_at,
+        wifi_qr_uri: info.wifi_qr_uri,
+        wifi_qr_size: info.wifi_qr.as_ref().map(|q| q.size),
+        wifi_qr_modules: info.wifi_qr.map(|q| q.modules),
     })
 }
 
@@ -452,6 +494,20 @@ pub async fn pair_from_qr(uri: String, trust: bool) -> Result<PeerDto> {
     let engine = current_engine().await?;
     let peer = engine.pair_from_qr(&uri, trust).await?;
     Ok(peer.into())
+}
+
+pub async fn pair_from_qr_detailed(uri: String, trust: bool) -> Result<QrPairOutcomeDto> {
+    let engine = current_engine().await?;
+    let outcome = engine.pair_from_qr_detailed(&uri, trust).await?;
+    Ok(QrPairOutcomeDto {
+        peer: outcome.peer.into(),
+        hotspot: outcome.hotspot.map(|h| HotspotCredentialsDto {
+            ssid: h.ssid,
+            psk: h.psk,
+            gateway: h.gateway,
+            port: h.port,
+        }),
+    })
 }
 
 pub async fn start_pin_pairing(ttl_secs: u64) -> Result<PinPairingDto> {

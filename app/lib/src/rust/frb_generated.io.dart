@@ -39,10 +39,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_box_autoadd_bool(dynamic raw);
 
   @protected
+  HotspotCredentialsDto dco_decode_box_autoadd_hotspot_credentials_dto(
+    dynamic raw,
+  );
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
   PeerDto dco_decode_box_autoadd_peer_dto(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
   EngineEventDto dco_decode_engine_event_dto(dynamic raw);
@@ -58,6 +66,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FileMetaDto dco_decode_file_meta_dto(dynamic raw);
+
+  @protected
+  HotspotCredentialsDto dco_decode_hotspot_credentials_dto(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -105,10 +116,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
+  HotspotCredentialsDto? dco_decode_opt_box_autoadd_hotspot_credentials_dto(
+    dynamic raw,
+  );
+
+  @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
   PeerDto? dco_decode_opt_box_autoadd_peer_dto(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  List<bool>? dco_decode_opt_list_bool(dynamic raw);
 
   @protected
   PairingQrDto dco_decode_pairing_qr_dto(dynamic raw);
@@ -118,6 +140,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PinPairingDto dco_decode_pin_pairing_dto(dynamic raw);
+
+  @protected
+  QrPairOutcomeDto dco_decode_qr_pair_outcome_dto(dynamic raw);
 
   @protected
   TransferFileDto dco_decode_transfer_file_dto(dynamic raw);
@@ -158,10 +183,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  HotspotCredentialsDto sse_decode_box_autoadd_hotspot_credentials_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
   PeerDto sse_decode_box_autoadd_peer_dto(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
   EngineEventDto sse_decode_engine_event_dto(SseDeserializer deserializer);
@@ -179,6 +212,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FileMetaDto sse_decode_file_meta_dto(SseDeserializer deserializer);
+
+  @protected
+  HotspotCredentialsDto sse_decode_hotspot_credentials_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -232,10 +270,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  HotspotCredentialsDto? sse_decode_opt_box_autoadd_hotspot_credentials_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
   PeerDto? sse_decode_opt_box_autoadd_peer_dto(SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  List<bool>? sse_decode_opt_list_bool(SseDeserializer deserializer);
 
   @protected
   PairingQrDto sse_decode_pairing_qr_dto(SseDeserializer deserializer);
@@ -245,6 +294,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PinPairingDto sse_decode_pin_pairing_dto(SseDeserializer deserializer);
+
+  @protected
+  QrPairOutcomeDto sse_decode_qr_pair_outcome_dto(SseDeserializer deserializer);
 
   @protected
   TransferFileDto sse_decode_transfer_file_dto(SseDeserializer deserializer);
@@ -291,6 +343,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_hotspot_credentials_dto(
+    HotspotCredentialsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
     SseSerializer serializer,
@@ -298,6 +356,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_peer_dto(PeerDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_engine_event_dto(
@@ -322,6 +383,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_file_meta_dto(FileMetaDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_hotspot_credentials_dto(
+    HotspotCredentialsDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -390,6 +457,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_hotspot_credentials_dto(
+    HotspotCredentialsDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_i_64(
     PlatformInt64? self,
     SseSerializer serializer,
@@ -402,6 +475,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_list_bool(List<bool>? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_pairing_qr_dto(PairingQrDto self, SseSerializer serializer);
 
   @protected
@@ -409,6 +488,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_pin_pairing_dto(PinPairingDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_qr_pair_outcome_dto(
+    QrPairOutcomeDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_transfer_file_dto(
