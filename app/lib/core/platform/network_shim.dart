@@ -33,7 +33,7 @@ class NetworkShim {
       } on PlatformException catch (e) {
         _log.warning('Failed to acquire MulticastLock: ${e.message}');
       }
-    } else if (Platform.isIOS) {
+    } else if (Platform.isIOS || Platform.isMacOS) {
       try {
         await _channel.invokeMethod<void>('startBonjour', {
           'id': deviceId,
@@ -43,9 +43,9 @@ class NetworkShim {
           'port': port,
         });
       } on MissingPluginException {
-        _log.fine('iOS Bonjour shim not registered');
+        _log.fine('Apple Bonjour/AWDL shim not registered');
       } on PlatformException catch (e) {
-        _log.warning('Failed to start iOS Bonjour shim: ${e.message}');
+        _log.warning('Failed to start Apple Bonjour/AWDL shim: ${e.message}');
       }
     }
   }
@@ -55,7 +55,7 @@ class NetworkShim {
       try {
         await _channel.invokeMethod<void>('releaseMulticastLock');
       } catch (_) {}
-    } else if (Platform.isIOS) {
+    } else if (Platform.isIOS || Platform.isMacOS) {
       try {
         await _channel.invokeMethod<void>('stopBonjour');
       } catch (_) {}
