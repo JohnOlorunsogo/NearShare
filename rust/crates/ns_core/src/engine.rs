@@ -9,7 +9,10 @@ use crate::pairing::{
 };
 use crate::store::{KnownDevice, Store, TransferRecord, TransferStatus};
 use crate::tls::{export_sas_keying_material, peer_pubkey_from_connection};
-use crate::transfer::{CancelToken, build_file_metas, run_receiver, run_sender, unix_now};
+use crate::transfer::{
+    CancelToken, ResolvedSendFile, SendSource, build_send_sources, run_receiver, run_sender,
+    unix_now,
+};
 use crate::transport::{Transport, recv_control, send_control};
 use futures::StreamExt;
 use ns_proto::{
@@ -232,16 +235,32 @@ impl Engine {
         *self.state.auto_accept_trusted.lock().await = enabled;
     }
 
-    /// Initiate sending files to a discovered peer with a freshly generated transfer ID.
+    /// Initiate sending files or directories to a discovered peer with a freshly generated transfer ID.
     pub async fn send(&self, peer_id: DeviceId, files: Vec<PathBuf>) -> Result<Uuid> {
         self.send_with_id(peer_id, files, Uuid::new_v4()).await
     }
 
-    /// Initiate (or resume) sending files using an explicit `transfer_id`.
+    /// Initiate (or resume) sending files or directories using an explicit `transfer_id`.
     pub async fn send_with_id(
         &self,
         peer_id: DeviceId,
         files: Vec<PathBuf>,
+        transfer_id: Uuid,
+    ) -> Result<Uuid> {
+        let sources = files.into_iter().map(SendSource::Path).collect();
+        self.send_sources_with_id(peer_id, sources, transfer_id).await
+    }
+
+    /// Initiate sending from mixed sources (file paths, directories, or Unix file descriptors).
+    pub async fn send_sources(&self, peer_id: DeviceId, sources: Vec<SendSource>) -> Result<Uuid> {
+        self.send_sources_with_id(peer_id, sources, Uuid::new_v4()).await
+    }
+
+    /// Initiate (or resume) sending from mixed sources using an explicit `transfer_id`.
+    pub async fn send_sources_with_id(
+        &self,
+        peer_id: DeviceId,
+        sources: Vec<SendSource>,
         transfer_id: Uuid,
     ) -> Result<Uuid> {
         let peer = self
@@ -253,7 +272,7 @@ impl Engine {
             .cloned()
             .ok_or_else(|| EngineError::PeerNotFound(peer_id.to_string()))?;
 
-        let file_metas = build_file_metas(&files).await?;
+        let file_metas = build_send_sources(sources).await?;
         let cancel = CancelToken::default();
         self.state
             .active_cancels
@@ -606,7 +625,7 @@ impl Engine {
 async fn run_outbound_session(
     state: Arc<SharedState>,
     peer: DiscoveredPeer,
-    files: Vec<(FileMeta, PathBuf)>,
+    files: Vec<(FileMeta, ResolvedSendFile)>,
     transfer_id: Uuid,
     cancel: CancelToken,
 ) -> Result<()> {

@@ -18,4 +18,5 @@ pub use pairing::{PairingQrInfo, PinPairingInfo, local_lan_addrs};
 pub use store::{
     KnownDevice, Store, TransferDirection, TransferFileRecord, TransferRecord, TransferStatus,
 };
+pub use transfer::SendSource;
 pub use transport::Transport;

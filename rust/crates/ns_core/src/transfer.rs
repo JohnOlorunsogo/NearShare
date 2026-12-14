@@ -6,7 +6,7 @@ use crate::store::{
 use crate::transport::{recv_control, send_control};
 use ns_proto::{
     CancelReason, Control, DATA_STREAM_HEADER_LEN, DataStreamHeader, FileMeta, RejectReason,
-    decode_data_header, encode_data_header, sanitize_filename,
+    decode_data_header, encode_data_header, sanitize_filename, sanitize_relative_path,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -71,34 +71,163 @@ pub fn unix_now() -> i64 {
         .unwrap_or(0)
 }
 
-/// Build `FileMeta` descriptors for a list of local files to send.
-pub async fn build_file_metas(paths: &[PathBuf]) -> Result<Vec<(FileMeta, PathBuf)>> {
-    let mut out = Vec::with_capacity(paths.len());
-    for (idx, path) in paths.iter().enumerate() {
-        let meta = tokio::fs::metadata(path).await?;
-        if !meta.is_file() {
-            return Err(EngineError::Protocol(format!(
-                "path is not a regular file: {}",
-                path.display()
-            )));
+/// Input source for sending a file or directory.
+#[derive(Debug)]
+pub enum SendSource {
+    /// Regular file or directory on the local filesystem.
+    Path(PathBuf),
+    /// Detached Unix file descriptor (e.g. from Android `content://` `ParcelFileDescriptor`).
+    #[cfg(unix)]
+    RawFd {
+        fd: std::os::fd::RawFd,
+        name: String,
+        size: u64,
+    },
+}
+
+/// Resolved single-file send item ready to stream.
+pub enum ResolvedSendFile {
+    Path(PathBuf),
+    #[cfg(unix)]
+    File(std::fs::File),
+}
+
+impl ResolvedSendFile {
+    fn display_path(&self, fallback_name: &str) -> String {
+        match self {
+            Self::Path(p) => p.to_string_lossy().into_owned(),
+            #[cfg(unix)]
+            Self::File(_) => format!("fd://{fallback_name}"),
         }
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("unnamed")
-            .to_string();
-        out.push((
-            FileMeta {
-                id: idx as u32,
-                name,
-                size: meta.len(),
-                mime: None,
-                rel_path: None,
-            },
-            path.clone(),
-        ));
+    }
+
+    async fn open_async(self) -> Result<File> {
+        match self {
+            Self::Path(p) => Ok(File::open(p).await?),
+            #[cfg(unix)]
+            Self::File(std_file) => Ok(File::from_std(std_file)),
+        }
+    }
+}
+
+/// Build `FileMeta` descriptors for a list of local files or directories.
+/// Directories are walked recursively, preserving POSIX-style `rel_path`.
+pub async fn build_file_metas(paths: &[PathBuf]) -> Result<Vec<(FileMeta, ResolvedSendFile)>> {
+    let sources: Vec<SendSource> = paths.iter().cloned().map(SendSource::Path).collect();
+    build_send_sources(sources).await
+}
+
+/// Build `FileMeta` descriptors from mixed `SendSource` entries (files, folders, or Unix FDs).
+pub async fn build_send_sources(
+    sources: Vec<SendSource>,
+) -> Result<Vec<(FileMeta, ResolvedSendFile)>> {
+    let mut out = Vec::new();
+    let mut next_id: u32 = 0;
+
+    for src in sources {
+        match src {
+            SendSource::Path(path) => {
+                let meta = tokio::fs::symlink_metadata(&path).await?;
+                if meta.is_file() {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unnamed")
+                        .to_string();
+                    out.push((
+                        FileMeta {
+                            id: next_id,
+                            name,
+                            size: meta.len(),
+                            mime: None,
+                            rel_path: None,
+                        },
+                        ResolvedSendFile::Path(path),
+                    ));
+                    next_id += 1;
+                } else if meta.is_dir() {
+                    let root_name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("folder")
+                        .to_string();
+                    collect_dir_recursive(&path, &root_name, &mut out, &mut next_id).await?;
+                } else {
+                    return Err(EngineError::Protocol(format!(
+                        "unsupported file type (symlink/special): {}",
+                        path.display()
+                    )));
+                }
+            }
+            #[cfg(unix)]
+            SendSource::RawFd { fd, name, size } => {
+                use std::os::fd::FromRawFd;
+                // SAFETY: Caller transferred ownership of a detached valid FD.
+                let std_file = unsafe { std::fs::File::from_raw_fd(fd) };
+                let actual_size = std_file.metadata().map(|m| m.len()).unwrap_or(size);
+                out.push((
+                    FileMeta {
+                        id: next_id,
+                        name,
+                        size: actual_size,
+                        mime: None,
+                        rel_path: None,
+                    },
+                    ResolvedSendFile::File(std_file),
+                ));
+                next_id += 1;
+            }
+        }
+    }
+
+    if out.is_empty() {
+        return Err(EngineError::Protocol("no files to send".into()));
     }
     Ok(out)
+}
+
+async fn collect_dir_recursive(
+    root: &Path,
+    root_prefix: &str,
+    out: &mut Vec<(FileMeta, ResolvedSendFile)>,
+    next_id: &mut u32,
+) -> Result<()> {
+    let mut stack: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), root_prefix.to_string())];
+    while let Some((dir, prefix)) = stack.pop() {
+        let mut rd = tokio::fs::read_dir(&dir).await?;
+        let mut entries = Vec::new();
+        while let Some(entry) = rd.next_entry().await? {
+            entries.push(entry);
+        }
+        entries.sort_by_key(|e| e.file_name());
+
+        for entry in entries {
+            let file_type = entry.file_type().await?;
+            if file_type.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let rel = format!("{prefix}/{name}");
+            let path = entry.path();
+            if file_type.is_dir() {
+                stack.push((path, rel));
+            } else if file_type.is_file() {
+                let meta = entry.metadata().await?;
+                out.push((
+                    FileMeta {
+                        id: *next_id,
+                        name,
+                        size: meta.len(),
+                        mime: None,
+                        rel_path: Some(rel),
+                    },
+                    ResolvedSendFile::Path(path),
+                ));
+                *next_id += 1;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Run the sender side of a file batch after `Hello` and (optional) SAS have completed.
@@ -110,7 +239,7 @@ pub async fn run_sender<F>(
     transfer_id: Uuid,
     peer_id: DeviceId,
     peer_name: String,
-    files: Vec<(FileMeta, PathBuf)>,
+    files: Vec<(FileMeta, ResolvedSendFile)>,
     store: Store,
     cancel: CancelToken,
     on_progress: F,
@@ -134,12 +263,12 @@ where
         total_bytes,
         files: files
             .iter()
-            .map(|(m, p)| TransferFileRecord {
+            .map(|(m, src)| TransferFileRecord {
                 transfer_id,
                 file_id: m.id,
-                name: m.name.clone(),
+                name: m.rel_path.clone().unwrap_or_else(|| m.name.clone()),
                 size: m.size,
-                path: p.to_string_lossy().into_owned(),
+                path: src.display_path(&m.name),
                 bytes_done: 0,
                 blake3: None,
                 status: TransferStatus::Pending,
@@ -242,7 +371,7 @@ where
     let sem = Arc::new(Semaphore::new(MAX_PARALLEL_FILES));
     let mut handles = Vec::with_capacity(files.len());
 
-    for (meta, path) in files {
+    for (meta, source) in files {
         let offset = offsets_map.get(&meta.id).copied().unwrap_or(0).min(meta.size);
         let permit = sem.clone().acquire_owned().await.expect("semaphore open");
         let conn = conn.clone();
@@ -259,7 +388,7 @@ where
                 &ctrl_send,
                 transfer_id,
                 &meta,
-                &path,
+                source,
                 offset,
                 &bytes_done,
                 &cancel,
@@ -366,12 +495,12 @@ async fn send_single_file(
     ctrl_send: &Arc<Mutex<quinn::SendStream>>,
     _transfer_id: Uuid,
     meta: &FileMeta,
-    path: &Path,
+    source: ResolvedSendFile,
     offset: u64,
     total_bytes_done: &Arc<AtomicU64>,
     cancel: &CancelToken,
 ) -> Result<[u8; 32]> {
-    let mut file = File::open(path).await?;
+    let mut file = source.open_async().await?;
     let mut hasher = blake3::Hasher::new();
     let mut buf = vec![0u8; IO_BUF_SIZE];
 
@@ -498,9 +627,22 @@ where
     let mut initial_done: u64 = 0;
 
     for meta in &files {
-        let safe_name = sanitize_filename(&meta.name);
-        let part_path = download_dir.join(format!(".{transfer_id}.{}.{safe_name}.nspart", meta.id));
-        let final_path = unique_destination_path(&download_dir, &safe_name);
+        let (target_dir, safe_name, display_name) = if let Some(ref rel) = meta.rel_path {
+            let segments = sanitize_relative_path(rel);
+            let leaf = segments.last().cloned().unwrap_or_else(|| "unnamed".into());
+            let mut sub_dir = download_dir.clone();
+            for seg in &segments[..segments.len().saturating_sub(1)] {
+                sub_dir.push(seg);
+            }
+            tokio::fs::create_dir_all(&sub_dir).await?;
+            (sub_dir, leaf, segments.join("/"))
+        } else {
+            let safe = sanitize_filename(&meta.name);
+            (download_dir.clone(), safe.clone(), safe)
+        };
+
+        let part_path = target_dir.join(format!(".{transfer_id}.{}.{safe_name}.nspart", meta.id));
+        let final_path = unique_destination_path(&target_dir, &safe_name);
 
         let resume_offset = if let Some(ref prev) = existing {
             let prev_file = prev.files.iter().find(|f| f.file_id == meta.id);
@@ -522,7 +664,7 @@ where
         db_files.push(TransferFileRecord {
             transfer_id,
             file_id: meta.id,
-            name: safe_name,
+            name: display_name,
             size: meta.size,
             path: final_path.to_string_lossy().into_owned(),
             bytes_done: resume_offset,
