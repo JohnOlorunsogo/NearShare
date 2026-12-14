@@ -67,7 +67,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 94758419;
+  int get rustContentHash => -861361113;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -96,6 +96,10 @@ abstract class RustLibApi extends BaseApi {
 
   Future<PairingQrDto> crateApiEngineCreatePairingQr({required BigInt ttlSecs});
 
+  Future<Uint8List> crateApiEngineEncodeProximityBootstrap({
+    required BigInt ttlSecs,
+  });
+
   String crateApiEngineEngineVersion();
 
   Future<List<KnownDeviceDto>> crateApiEngineGetDevices();
@@ -103,6 +107,13 @@ abstract class RustLibApi extends BaseApi {
   Future<List<TransferRecordDto>> crateApiEngineGetHistory({
     required int limit,
   });
+
+  Future<QrPairOutcomeDto> crateApiEngineIngestProximityBootstrap({
+    required List<int> cbor,
+    required bool trust,
+  });
+
+  Future<bool> crateApiEngineIsThermalThrottled();
 
   Future<List<PeerDto>> crateApiEngineNearbyPeers();
 
@@ -121,6 +132,8 @@ abstract class RustLibApi extends BaseApi {
     required String pin,
     required bool trust,
   });
+
+  ProximityConstantsDto crateApiEngineProximityConstants();
 
   Future<void> crateApiEnginePushExternalPeer({
     required String id,
@@ -153,6 +166,8 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<void> crateApiEngineSetAutoAcceptTrusted({required bool enabled});
+
+  Future<bool> crateApiEngineSetBatteryTempCelsius({required double tempC});
 
   Future<void> crateApiEngineSetDeviceName({required String name});
 
@@ -330,12 +345,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<Uint8List> crateApiEngineEncodeProximityBootstrap({
+    required BigInt ttlSecs,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_64(ttlSecs, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 5,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_prim_u_8_strict,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiEngineEncodeProximityBootstrapConstMeta,
+        argValues: [ttlSecs],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineEncodeProximityBootstrapConstMeta =>
+      const TaskConstMeta(
+        debugName: "encode_proximity_bootstrap",
+        argNames: ["ttlSecs"],
+      );
+
+  @override
   String crateApiEngineEngineVersion() {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -360,7 +408,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 7,
             port: port_,
           );
         },
@@ -390,7 +438,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 8,
             port: port_,
           );
         },
@@ -409,6 +457,68 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "get_history", argNames: ["limit"]);
 
   @override
+  Future<QrPairOutcomeDto> crateApiEngineIngestProximityBootstrap({
+    required List<int> cbor,
+    required bool trust,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_list_prim_u_8_loose(cbor, serializer);
+          sse_encode_bool(trust, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 9,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_qr_pair_outcome_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiEngineIngestProximityBootstrapConstMeta,
+        argValues: [cbor, trust],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineIngestProximityBootstrapConstMeta =>
+      const TaskConstMeta(
+        debugName: "ingest_proximity_bootstrap",
+        argNames: ["cbor", "trust"],
+      );
+
+  @override
+  Future<bool> crateApiEngineIsThermalThrottled() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 10,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiEngineIsThermalThrottledConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineIsThermalThrottledConstMeta =>
+      const TaskConstMeta(debugName: "is_thermal_throttled", argNames: []);
+
+  @override
   Future<List<PeerDto>> crateApiEngineNearbyPeers() {
     return handler.executeNormal(
       NormalTask(
@@ -417,7 +527,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 11,
             port: port_,
           );
         },
@@ -449,7 +559,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 12,
             port: port_,
           );
         },
@@ -483,7 +593,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 13,
             port: port_,
           );
         },
@@ -520,7 +630,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 14,
             port: port_,
           );
         },
@@ -539,6 +649,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     debugName: "pair_with_pin",
     argNames: ["addr", "pin", "trust"],
   );
+
+  @override
+  ProximityConstantsDto crateApiEngineProximityConstants() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 15)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_proximity_constants_dto,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiEngineProximityConstantsConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineProximityConstantsConstMeta =>
+      const TaskConstMeta(debugName: "proximity_constants", argNames: []);
 
   @override
   Future<void> crateApiEnginePushExternalPeer({
@@ -560,7 +692,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 16,
             port: port_,
           );
         },
@@ -591,7 +723,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 17,
             port: port_,
           );
         },
@@ -626,7 +758,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 18,
             port: port_,
           );
         },
@@ -660,7 +792,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 19,
             port: port_,
           );
         },
@@ -694,7 +826,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 20,
             port: port_,
           );
         },
@@ -726,7 +858,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 21,
             port: port_,
           );
         },
@@ -756,7 +888,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 22,
             port: port_,
           );
         },
@@ -778,6 +910,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<bool> crateApiEngineSetBatteryTempCelsius({required double tempC}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_f_32(tempC, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 23,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiEngineSetBatteryTempCelsiusConstMeta,
+        argValues: [tempC],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineSetBatteryTempCelsiusConstMeta =>
+      const TaskConstMeta(
+        debugName: "set_battery_temp_celsius",
+        argNames: ["tempC"],
+      );
+
+  @override
   Future<void> crateApiEngineSetDeviceName({required String name}) {
     return handler.executeNormal(
       NormalTask(
@@ -787,7 +950,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 24,
             port: port_,
           );
         },
@@ -819,7 +982,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 25,
             port: port_,
           );
         },
@@ -848,7 +1011,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 26,
             port: port_,
           );
         },
@@ -890,7 +1053,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 27,
             port: port_,
           );
         },
@@ -938,7 +1101,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 28,
             port: port_,
           );
         },
@@ -968,7 +1131,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 29,
             port: port_,
           );
         },
@@ -998,7 +1161,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 25,
+              funcId: 30,
               port: port_,
             );
           },
@@ -1120,6 +1283,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       pubkeyHex: dco_decode_String(arr[1]),
       port: dco_decode_u_16(arr[2]),
     );
+  }
+
+  @protected
+  double dco_decode_f_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as double;
   }
 
   @protected
@@ -1345,6 +1514,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ProximityConstantsDto dco_decode_proximity_constants_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return ProximityConstantsDto(
+      bleServiceUuid: dco_decode_String(arr[0]),
+      bleBootstrapCharUuid: dco_decode_String(arr[1]),
+      nfcAidHex: dco_decode_String(arr[2]),
+      nfcMimeType: dco_decode_String(arr[3]),
+      bleScanTimeoutSecs: dco_decode_u_32(arr[4]),
+      defaultRssiThresholdDbm: dco_decode_i_32(arr[5]),
+    );
+  }
+
+  @protected
   QrPairOutcomeDto dco_decode_qr_pair_outcome_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -1543,6 +1728,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       pubkeyHex: var_pubkeyHex,
       port: var_port,
     );
+  }
+
+  @protected
+  double sse_decode_f_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getFloat32();
   }
 
   @protected
@@ -1870,6 +2061,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ProximityConstantsDto sse_decode_proximity_constants_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_bleServiceUuid = sse_decode_String(deserializer);
+    var var_bleBootstrapCharUuid = sse_decode_String(deserializer);
+    var var_nfcAidHex = sse_decode_String(deserializer);
+    var var_nfcMimeType = sse_decode_String(deserializer);
+    var var_bleScanTimeoutSecs = sse_decode_u_32(deserializer);
+    var var_defaultRssiThresholdDbm = sse_decode_i_32(deserializer);
+    return ProximityConstantsDto(
+      bleServiceUuid: var_bleServiceUuid,
+      bleBootstrapCharUuid: var_bleBootstrapCharUuid,
+      nfcAidHex: var_nfcAidHex,
+      nfcMimeType: var_nfcMimeType,
+      bleScanTimeoutSecs: var_bleScanTimeoutSecs,
+      defaultRssiThresholdDbm: var_defaultRssiThresholdDbm,
+    );
+  }
+
+  @protected
   QrPairOutcomeDto sse_decode_qr_pair_outcome_dto(
     SseDeserializer deserializer,
   ) {
@@ -2075,6 +2287,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.deviceId, serializer);
     sse_encode_String(self.pubkeyHex, serializer);
     sse_encode_u_16(self.port, serializer);
+  }
+
+  @protected
+  void sse_encode_f_32(double self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putFloat32(self);
   }
 
   @protected
@@ -2353,6 +2571,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.pin, serializer);
     sse_encode_list_String(self.addrs, serializer);
     sse_encode_i_64(self.expiresAt, serializer);
+  }
+
+  @protected
+  void sse_encode_proximity_constants_dto(
+    ProximityConstantsDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.bleServiceUuid, serializer);
+    sse_encode_String(self.bleBootstrapCharUuid, serializer);
+    sse_encode_String(self.nfcAidHex, serializer);
+    sse_encode_String(self.nfcMimeType, serializer);
+    sse_encode_u_32(self.bleScanTimeoutSecs, serializer);
+    sse_encode_i_32(self.defaultRssiThresholdDbm, serializer);
   }
 
   @protected

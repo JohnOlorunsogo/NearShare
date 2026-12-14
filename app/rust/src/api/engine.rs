@@ -25,6 +25,28 @@ async fn current_engine() -> Result<Engine> {
         .ok_or_else(|| anyhow!("Near Share engine has not been started"))
 }
 
+/// Proximity protocol constants exported from Rust as a single source of truth.
+pub struct ProximityConstantsDto {
+    pub ble_service_uuid: String,
+    pub ble_bootstrap_char_uuid: String,
+    pub nfc_aid_hex: String,
+    pub nfc_mime_type: String,
+    pub ble_scan_timeout_secs: u32,
+    pub default_rssi_threshold_dbm: i32,
+}
+
+#[frb(sync)]
+pub fn proximity_constants() -> ProximityConstantsDto {
+    ProximityConstantsDto {
+        ble_service_uuid: ns_proto::BLE_SERVICE_UUID.to_string(),
+        ble_bootstrap_char_uuid: ns_proto::BLE_BOOTSTRAP_CHAR_UUID.to_string(),
+        nfc_aid_hex: ns_proto::NFC_HCE_AID_HEX.to_string(),
+        nfc_mime_type: ns_proto::NFC_MIME_TYPE.to_string(),
+        ble_scan_timeout_secs: ns_proto::BLE_ACTIVE_SCAN_TIMEOUT_SECS,
+        default_rssi_threshold_dbm: ns_proto::DEFAULT_RSSI_THRESHOLD_DBM,
+    }
+}
+
 /// Returns the Rust core engine version string (smoke test / diagnostics).
 #[frb(sync)]
 pub fn engine_version() -> String {
@@ -609,4 +631,33 @@ pub async fn shutdown_engine() -> Result<()> {
         engine.shutdown().await;
     }
     Ok(())
+}
+
+pub async fn encode_proximity_bootstrap(ttl_secs: u64) -> Result<Vec<u8>> {
+    let engine = current_engine().await?;
+    Ok(engine.encode_proximity_bootstrap(ttl_secs).await?)
+}
+
+pub async fn ingest_proximity_bootstrap(cbor: Vec<u8>, trust: bool) -> Result<QrPairOutcomeDto> {
+    let engine = current_engine().await?;
+    let outcome = engine.ingest_proximity_bootstrap(&cbor, trust).await?;
+    Ok(QrPairOutcomeDto {
+        peer: outcome.peer.into(),
+        hotspot: outcome.hotspot.map(|h| HotspotCredentialsDto {
+            ssid: h.ssid,
+            psk: h.psk,
+            gateway: h.gateway,
+            port: h.port,
+        }),
+    })
+}
+
+pub async fn set_battery_temp_celsius(temp_c: f32) -> Result<bool> {
+    let engine = current_engine().await?;
+    Ok(engine.set_battery_temp_celsius(temp_c))
+}
+
+pub async fn is_thermal_throttled() -> Result<bool> {
+    let engine = current_engine().await?;
+    Ok(engine.is_thermal_throttled())
 }

@@ -10,6 +10,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These functions are ignored because they are not marked as `pub`: `current_engine`, `empty`, `engine_slot`, `map_event`, `status_str`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`, `from`, `from`, `from`
 
+ProximityConstantsDto proximityConstants() =>
+    RustLib.instance.api.crateApiEngineProximityConstants();
+
 /// Returns the Rust core engine version string (smoke test / diagnostics).
 String engineVersion() => RustLib.instance.api.crateApiEngineEngineVersion();
 
@@ -157,6 +160,25 @@ Future<void> removeExternalPeer({required String peerId}) =>
 
 Future<void> shutdownEngine() =>
     RustLib.instance.api.crateApiEngineShutdownEngine();
+
+Future<Uint8List> encodeProximityBootstrap({required BigInt ttlSecs}) => RustLib
+    .instance
+    .api
+    .crateApiEngineEncodeProximityBootstrap(ttlSecs: ttlSecs);
+
+Future<QrPairOutcomeDto> ingestProximityBootstrap({
+  required List<int> cbor,
+  required bool trust,
+}) => RustLib.instance.api.crateApiEngineIngestProximityBootstrap(
+  cbor: cbor,
+  trust: trust,
+);
+
+Future<bool> setBatteryTempCelsius({required double tempC}) =>
+    RustLib.instance.api.crateApiEngineSetBatteryTempCelsius(tempC: tempC);
+
+Future<bool> isThermalThrottled() =>
+    RustLib.instance.api.crateApiEngineIsThermalThrottled();
 
 /// High-level events pushed from Rust to Dart via `StreamSink` (flat DTO; no Freezed codegen needed).
 class EngineEventDto {
@@ -508,6 +530,46 @@ class PinPairingDto {
           pin == other.pin &&
           addrs == other.addrs &&
           expiresAt == other.expiresAt;
+}
+
+/// Proximity protocol constants exported from Rust as a single source of truth.
+class ProximityConstantsDto {
+  final String bleServiceUuid;
+  final String bleBootstrapCharUuid;
+  final String nfcAidHex;
+  final String nfcMimeType;
+  final int bleScanTimeoutSecs;
+  final int defaultRssiThresholdDbm;
+
+  const ProximityConstantsDto({
+    required this.bleServiceUuid,
+    required this.bleBootstrapCharUuid,
+    required this.nfcAidHex,
+    required this.nfcMimeType,
+    required this.bleScanTimeoutSecs,
+    required this.defaultRssiThresholdDbm,
+  });
+
+  @override
+  int get hashCode =>
+      bleServiceUuid.hashCode ^
+      bleBootstrapCharUuid.hashCode ^
+      nfcAidHex.hashCode ^
+      nfcMimeType.hashCode ^
+      bleScanTimeoutSecs.hashCode ^
+      defaultRssiThresholdDbm.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProximityConstantsDto &&
+          runtimeType == other.runtimeType &&
+          bleServiceUuid == other.bleServiceUuid &&
+          bleBootstrapCharUuid == other.bleBootstrapCharUuid &&
+          nfcAidHex == other.nfcAidHex &&
+          nfcMimeType == other.nfcMimeType &&
+          bleScanTimeoutSecs == other.bleScanTimeoutSecs &&
+          defaultRssiThresholdDbm == other.defaultRssiThresholdDbm;
 }
 
 /// Result of decoding a pairing QR URI (peer + optional hotspot credentials).

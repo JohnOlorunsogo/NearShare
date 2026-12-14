@@ -64,6 +64,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EngineStartResultDto dco_decode_engine_start_result_dto(dynamic raw);
 
   @protected
+  double dco_decode_f_32(dynamic raw);
+
+  @protected
   FdItemDto dco_decode_fd_item_dto(dynamic raw);
 
   @protected
@@ -144,6 +147,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PinPairingDto dco_decode_pin_pairing_dto(dynamic raw);
 
   @protected
+  ProximityConstantsDto dco_decode_proximity_constants_dto(dynamic raw);
+
+  @protected
   QrPairOutcomeDto dco_decode_qr_pair_outcome_dto(dynamic raw);
 
   @protected
@@ -208,6 +214,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EngineStartResultDto sse_decode_engine_start_result_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  double sse_decode_f_32(SseDeserializer deserializer);
 
   @protected
   FdItemDto sse_decode_fd_item_dto(SseDeserializer deserializer);
@@ -298,6 +307,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PinPairingDto sse_decode_pin_pairing_dto(SseDeserializer deserializer);
 
   @protected
+  ProximityConstantsDto sse_decode_proximity_constants_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   QrPairOutcomeDto sse_decode_qr_pair_outcome_dto(SseDeserializer deserializer);
 
   @protected
@@ -379,6 +393,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     EngineStartResultDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
   void sse_encode_fd_item_dto(FdItemDto self, SseSerializer serializer);
@@ -490,6 +507,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_pin_pairing_dto(PinPairingDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_proximity_constants_dto(
+    ProximityConstantsDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_qr_pair_outcome_dto(
