@@ -15,6 +15,7 @@ class MainActivity : FlutterActivity() {
     private var shareChannel: MethodChannel? = null
     private var initialSharedFds: List<Map<String, Any>>? = null
     private var directLinkController: DirectLinkController? = null
+    private var proximityController: ProximityController? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -24,6 +25,13 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             "dev.nearshare.app/direct_link",
         ).setMethodCallHandler(directLinkController)
+
+        val proximityChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "dev.nearshare.app/proximity",
+        )
+        proximityController = ProximityController(this, proximityChannel)
+        proximityChannel.setMethodCallHandler(proximityController)
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -169,6 +177,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        proximityController?.dispose()
+        proximityController = null
         directLinkController?.dispose()
         directLinkController = null
         if (multicastLock?.isHeld == true) {
