@@ -236,6 +236,15 @@ impl Store {
         Ok(())
     }
 
+    pub fn rename_device(&self, id: &DeviceId, name: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock poisoned");
+        conn.execute(
+            "UPDATE devices SET name = ?1 WHERE id = ?2",
+            params![name, id.as_str()],
+        )?;
+        Ok(())
+    }
+
     pub fn list_devices(&self) -> Result<Vec<KnownDevice>> {
         let conn = self.conn.lock().expect("store lock poisoned");
         let mut stmt = conn.prepare(

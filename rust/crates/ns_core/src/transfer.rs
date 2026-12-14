@@ -93,6 +93,7 @@ pub async fn build_file_metas(paths: &[PathBuf]) -> Result<Vec<(FileMeta, PathBu
                 name,
                 size: meta.len(),
                 mime: None,
+                rel_path: None,
             },
             path.clone(),
         ));

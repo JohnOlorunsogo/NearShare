@@ -3,14 +3,19 @@ use crate::discovery::mdns::MdnsDiscovery;
 use crate::discovery::{Advert, DiscoveredPeer, Discovery, PeerEvent};
 use crate::error::{EngineError, Result};
 use crate::identity::{DeviceId, Identity};
+use crate::pairing::{
+    ActivePinSession, PairingQrInfo, PinPairingInfo, local_lan_addrs, run_pake_initiator,
+    run_pake_responder,
+};
 use crate::store::{KnownDevice, Store, TransferRecord, TransferStatus};
 use crate::tls::{export_sas_keying_material, peer_pubkey_from_connection};
 use crate::transfer::{CancelToken, build_file_metas, run_receiver, run_sender, unix_now};
 use crate::transport::{Transport, recv_control, send_control};
 use futures::StreamExt;
 use ns_proto::{
-    CancelReason, Control, DeviceInfo, FileMeta, PROTOCOL_VERSION, RejectReason, commit,
-    format_sas_code, sas_code, verify_commit,
+    CancelReason, Control, DeviceInfo, FileMeta, PROTOCOL_VERSION, PairingPayload, RejectReason,
+    commit, decode_pairing_uri, encode_pairing_uri, format_sas_code, normalize_pin,
+    render_qr_matrix, sas_code, verify_commit,
 };
 use rand::RngCore;
 use std::collections::HashMap;
@@ -72,6 +77,10 @@ pub enum EngineEvent {
         status: TransferStatus,
         error: Option<String>,
     },
+    PeerPaired {
+        peer_id: DeviceId,
+        peer_name: String,
+    },
 }
 
 struct SasDecision {
@@ -94,6 +103,7 @@ struct SharedState {
     pending_sas: Mutex<HashMap<Uuid, oneshot::Sender<SasDecision>>>,
     pending_offers: Mutex<HashMap<Uuid, oneshot::Sender<bool>>>,
     active_cancels: Mutex<HashMap<Uuid, CancelToken>>,
+    active_pin: Mutex<Option<ActivePinSession>>,
 }
 
 /// Main Near Share engine handle. Thread-safe and cloneable.
@@ -154,6 +164,7 @@ impl Engine {
             pending_sas: Mutex::new(HashMap::new()),
             pending_offers: Mutex::new(HashMap::new()),
             active_cancels: Mutex::new(HashMap::new()),
+            active_pin: Mutex::new(None),
         });
 
         let engine = Self { state };
@@ -344,6 +355,193 @@ impl Engine {
             let _ = self.state.events_tx.send(EngineEvent::PeerFound(peer.clone()));
         }
         Ok(())
+    }
+
+    /// Rename a known/trusted device locally.
+    pub async fn rename_device(&self, id: &DeviceId, name: String) -> Result<()> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(EngineError::Protocol("device name cannot be empty".into()));
+        }
+        self.state.store.rename_device(id, trimmed)?;
+        if let Some(peer) = self.state.peers.lock().await.get_mut(id) {
+            peer.name = trimmed.to_string();
+            let _ = self.state.events_tx.send(EngineEvent::PeerFound(peer.clone()));
+        }
+        Ok(())
+    }
+
+    /// Generate a QR code pairing URI and boolean matrix for this device.
+    pub async fn create_pairing_qr(&self, ttl_secs: u64) -> Result<PairingQrInfo> {
+        let addrs = local_lan_addrs(self.local_port());
+        let expires_at = unix_now() + ttl_secs as i64;
+        let payload = PairingPayload {
+            version: 1,
+            device_id: self.device_id().to_string(),
+            pubkey: self.public_key_bytes(),
+            name: self.state.device_name.lock().await.clone(),
+            model: self.state.device_model.clone(),
+            addrs: addrs.clone(),
+            expires_at,
+        };
+        let uri = encode_pairing_uri(&payload)
+            .map_err(|e| EngineError::Pairing(e.to_string()))?;
+        let qr = render_qr_matrix(&uri)
+            .map_err(|e| EngineError::Pairing(e.to_string()))?;
+        Ok(PairingQrInfo {
+            uri,
+            qr,
+            addrs,
+            expires_at,
+        })
+    }
+
+    /// Parse a scanned/pasted QR pairing URI, verify its key commitment, persist
+    /// the peer, and add it to the nearby peers list immediately.
+    pub async fn pair_from_qr(&self, uri: &str, trust: bool) -> Result<DiscoveredPeer> {
+        let payload = decode_pairing_uri(uri, unix_now())
+            .map_err(|e| EngineError::Pairing(e.to_string()))?;
+        let peer_id = DeviceId::from_pubkey(&payload.pubkey);
+        if peer_id.as_str() != payload.device_id {
+            return Err(EngineError::Pairing(
+                "QR payload device_id does not match public key".into(),
+            ));
+        }
+        let addrs: Vec<SocketAddr> = payload
+            .addrs
+            .iter()
+            .filter_map(|s| s.parse().ok())
+            .collect();
+        if addrs.is_empty() {
+            return Err(EngineError::Pairing(
+                "QR payload contains no valid socket addresses".into(),
+            ));
+        }
+
+        self.state.store.upsert_device(&KnownDevice {
+            id: peer_id.clone(),
+            pubkey: payload.pubkey,
+            name: payload.name.clone(),
+            model: payload.model.clone(),
+            trusted: trust,
+            last_seen: unix_now(),
+        })?;
+
+        let peer = DiscoveredPeer {
+            id: peer_id.clone(),
+            pubkey: payload.pubkey,
+            name: payload.name.clone(),
+            model: payload.model,
+            addrs,
+            trusted: trust,
+        };
+        self.state
+            .peers
+            .lock()
+            .await
+            .insert(peer_id.clone(), peer.clone());
+        let _ = self.state.events_tx.send(EngineEvent::PeerFound(peer.clone()));
+        let _ = self.state.events_tx.send(EngineEvent::PeerPaired {
+            peer_id,
+            peer_name: payload.name,
+        });
+        Ok(peer)
+    }
+
+    /// Start a 6-digit PIN pairing window (single-use, max 3 attempts).
+    pub async fn start_pin_pairing(&self, ttl_secs: u64) -> PinPairingInfo {
+        let session = ActivePinSession::generate(unix_now(), ttl_secs);
+        let info = PinPairingInfo {
+            pin: session.formatted_pin.clone(),
+            addrs: local_lan_addrs(self.local_port()),
+            expires_at: session.expires_at,
+        };
+        *self.state.active_pin.lock().await = Some(session);
+        info
+    }
+
+    /// Cancel any active 6-digit PIN pairing window.
+    pub async fn stop_pin_pairing(&self) {
+        *self.state.active_pin.lock().await = None;
+    }
+
+    /// Pair with a remote device over QUIC using its socket address and 6-digit PIN (SPAKE2).
+    pub async fn pair_with_pin(
+        &self,
+        addr: SocketAddr,
+        pin: &str,
+        trust: bool,
+    ) -> Result<DiscoveredPeer> {
+        let normalized = normalize_pin(pin)
+            .ok_or_else(|| EngineError::Pairing("PIN must be exactly 6 digits".into()))?;
+
+        let conn = self
+            .state
+            .transport
+            .connect_any(&[addr], "pin.nearshare.local")
+            .await?;
+        let peer_pubkey = peer_pubkey_from_connection(&conn)?;
+        let peer_id = DeviceId::from_pubkey(&peer_pubkey);
+
+        let (mut ctrl_send, mut ctrl_recv) = conn
+            .open_bi()
+            .await
+            .map_err(|e| EngineError::Transport(format!("open pake bi-stream: {e}")))?;
+
+        let my_name = self.state.device_name.lock().await.clone();
+        send_control(
+            &mut ctrl_send,
+            &Control::Hello {
+                proto: PROTOCOL_VERSION,
+                device: DeviceInfo {
+                    id: self.device_id().to_string(),
+                    name: my_name,
+                    model: self.state.device_model.clone(),
+                },
+            },
+        )
+        .await?;
+
+        let peer_device = match recv_control(&mut ctrl_recv).await? {
+            Control::Hello { proto, device } if proto == PROTOCOL_VERSION => device,
+            other => {
+                return Err(EngineError::Protocol(format!(
+                    "expected Hello v{PROTOCOL_VERSION}, got {other:?}"
+                )));
+            }
+        };
+
+        run_pake_initiator(&conn, &mut ctrl_send, &mut ctrl_recv, &normalized).await?;
+
+        self.state.store.upsert_device(&KnownDevice {
+            id: peer_id.clone(),
+            pubkey: peer_pubkey,
+            name: peer_device.name.clone(),
+            model: peer_device.model.clone(),
+            trusted: trust,
+            last_seen: unix_now(),
+        })?;
+
+        let peer = DiscoveredPeer {
+            id: peer_id.clone(),
+            pubkey: peer_pubkey,
+            name: peer_device.name.clone(),
+            model: peer_device.model,
+            addrs: vec![addr],
+            trusted: trust,
+        };
+        self.state
+            .peers
+            .lock()
+            .await
+            .insert(peer_id.clone(), peer.clone());
+        let _ = self.state.events_tx.send(EngineEvent::PeerFound(peer.clone()));
+        let _ = self.state.events_tx.send(EngineEvent::PeerPaired {
+            peer_id,
+            peer_name: peer_device.name,
+        });
+        conn.close(0u32.into(), b"paired");
+        Ok(peer)
     }
 
     /// Gracefully shut down discovery and the QUIC endpoint.
@@ -606,9 +804,59 @@ async fn handle_inbound_connection(
         last_seen: unix_now(),
     })?;
 
-    // Next control frame is either `SasCommit` (if untrusted or sender wants SAS) or `Offer`.
+    // Next control frame is `PakeInit` (PIN pairing), `SasCommit` (untrusted transfer), or `Offer`.
     let next_msg = recv_control(&mut ctrl_recv).await?;
     let offer_msg = match next_msg {
+        Control::PakeInit { msg: msg_a } => {
+            // Check active PIN session and decrement attempts immediately (max 3 attempts).
+            let pin_opt = {
+                let mut guard = state.active_pin.lock().await;
+                let now = unix_now();
+                if let Some(sess) = guard.as_mut() {
+                    if now > sess.expires_at || sess.attempts_left == 0 {
+                        *guard = None;
+                        None
+                    } else {
+                        sess.attempts_left -= 1;
+                        let pin = (*sess.normalized_pin).clone();
+                        if sess.attempts_left == 0 {
+                            *guard = None;
+                        }
+                        Some(pin)
+                    }
+                } else {
+                    None
+                }
+            };
+
+            let Some(pin) = pin_opt else {
+                let _ = send_control(
+                    &mut ctrl_send,
+                    &Control::Cancel {
+                        reason: CancelReason::SasMismatch,
+                    },
+                )
+                .await;
+                let _ = ctrl_send.finish();
+                let _ =
+                    tokio::time::timeout(std::time::Duration::from_secs(1), ctrl_send.stopped())
+                        .await;
+                return Err(EngineError::Pairing(
+                    "no active PIN pairing session or max attempts exceeded".into(),
+                ));
+            };
+
+            run_pake_responder(&conn, &mut ctrl_send, &mut ctrl_recv, &msg_a, &pin).await?;
+
+            // Single-use PIN succeeded: clear session and trust peer.
+            *state.active_pin.lock().await = None;
+            state.store.set_trusted(&peer_id, true)?;
+            let _ = state.events_tx.send(EngineEvent::PeerPaired {
+                peer_id,
+                peer_name: peer_device.name,
+            });
+            return Ok(());
+        }
         Control::SasCommit { hash } => {
             let mut n_b = [0u8; 32];
             rand::thread_rng().fill_bytes(&mut n_b);

@@ -28,6 +28,9 @@ pub enum EngineError {
     #[error("SAS verification failed or rejected")]
     SasRejected,
 
+    #[error("pairing failed: {0}")]
+    Pairing(String),
+
     #[error("transfer rejected by peer: {0:?}")]
     Rejected(ns_proto::RejectReason),
 
