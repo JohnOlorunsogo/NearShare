@@ -1,7 +1,8 @@
+use crate::discovery::DiscoveredPeer;
 use crate::error::{EngineError, Result};
 use crate::tls::export_sas_keying_material;
 use crate::transport::{recv_control, send_control};
-use ns_proto::{Control, QrMatrix, format_pin, pake_confirm_mac};
+use ns_proto::{Control, HotspotCredentials, QrMatrix, format_pin, pake_confirm_mac};
 use rand::Rng;
 use spake2::{Ed25519Group, Identity as SpakeIdentity, Password, Spake2};
 use std::net::{IpAddr, SocketAddr};
@@ -18,6 +19,16 @@ pub struct PairingQrInfo {
     pub qr: QrMatrix,
     pub addrs: Vec<String>,
     pub expires_at: i64,
+    /// Optional standard Wi-Fi QR string + matrix when hosting a hotspot / Wi-Fi Direct group.
+    pub wifi_qr_uri: Option<String>,
+    pub wifi_qr: Option<QrMatrix>,
+}
+
+/// Outcome of scanning/decoding a pairing QR URI.
+#[derive(Debug, Clone)]
+pub struct QrPairOutcome {
+    pub peer: DiscoveredPeer,
+    pub hotspot: Option<HotspotCredentials>,
 }
 
 /// Active 6-digit PIN pairing session shown on the responder device.

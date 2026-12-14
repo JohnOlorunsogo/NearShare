@@ -4,8 +4,8 @@ use crate::discovery::{Advert, DiscoveredPeer, Discovery, PeerEvent};
 use crate::error::{EngineError, Result};
 use crate::identity::{DeviceId, Identity};
 use crate::pairing::{
-    ActivePinSession, PairingQrInfo, PinPairingInfo, local_lan_addrs, run_pake_initiator,
-    run_pake_responder,
+    ActivePinSession, PairingQrInfo, PinPairingInfo, QrPairOutcome, local_lan_addrs,
+    run_pake_initiator, run_pake_responder,
 };
 use crate::store::{KnownDevice, Store, TransferRecord, TransferStatus};
 use crate::tls::{export_sas_keying_material, peer_pubkey_from_connection};
@@ -16,9 +16,9 @@ use crate::transfer::{
 use crate::transport::{Transport, recv_control, send_control};
 use futures::StreamExt;
 use ns_proto::{
-    CancelReason, Control, DeviceInfo, FileMeta, PROTOCOL_VERSION, PairingPayload, RejectReason,
-    commit, decode_pairing_uri, encode_pairing_uri, format_sas_code, normalize_pin,
-    render_qr_matrix, sas_code, verify_commit,
+    CancelReason, Control, DeviceInfo, FileMeta, HotspotCredentials, PROTOCOL_VERSION,
+    PairingPayload, RejectReason, commit, decode_pairing_uri, encode_pairing_uri, encode_wifi_qr,
+    format_sas_code, normalize_pin, render_qr_matrix, sas_code, verify_commit,
 };
 use rand::RngCore;
 use std::collections::HashMap;
@@ -402,6 +402,7 @@ impl Engine {
             model: self.state.device_model.clone(),
             addrs: addrs.clone(),
             expires_at,
+            hotspot: None,
         };
         let uri = encode_pairing_uri(&payload)
             .map_err(|e| EngineError::Pairing(e.to_string()))?;
@@ -412,12 +413,66 @@ impl Engine {
             qr,
             addrs,
             expires_at,
+            wifi_qr_uri: None,
+            wifi_qr: None,
+        })
+    }
+
+    /// Generate a hotspot / Wi-Fi Direct pairing QR containing both the pinned
+    /// Ed25519 identity and the ephemeral Wi-Fi credentials, plus a standard
+    /// `WIFI:T:WPA;...` QR matrix for native OS cameras.
+    pub async fn create_hotspot_pairing_qr(
+        &self,
+        ssid: String,
+        psk: String,
+        gateway: String,
+        ttl_secs: u64,
+    ) -> Result<PairingQrInfo> {
+        let port = self.local_port();
+        let addr = format!("{gateway}:{port}");
+        let addrs = vec![addr];
+        let expires_at = unix_now() + ttl_secs as i64;
+        let payload = PairingPayload {
+            version: 1,
+            device_id: self.device_id().to_string(),
+            pubkey: self.public_key_bytes(),
+            name: self.state.device_name.lock().await.clone(),
+            model: self.state.device_model.clone(),
+            addrs: addrs.clone(),
+            expires_at,
+            hotspot: Some(HotspotCredentials {
+                ssid: ssid.clone(),
+                psk: psk.clone(),
+                gateway,
+                port,
+            }),
+        };
+        let uri = encode_pairing_uri(&payload)
+            .map_err(|e| EngineError::Pairing(e.to_string()))?;
+        let qr = render_qr_matrix(&uri)
+            .map_err(|e| EngineError::Pairing(e.to_string()))?;
+        let wifi_uri = encode_wifi_qr(&ssid, &psk);
+        let wifi_qr = render_qr_matrix(&wifi_uri)
+            .map_err(|e| EngineError::Pairing(e.to_string()))?;
+        Ok(PairingQrInfo {
+            uri,
+            qr,
+            addrs,
+            expires_at,
+            wifi_qr_uri: Some(wifi_uri),
+            wifi_qr: Some(wifi_qr),
         })
     }
 
     /// Parse a scanned/pasted QR pairing URI, verify its key commitment, persist
     /// the peer, and add it to the nearby peers list immediately.
     pub async fn pair_from_qr(&self, uri: &str, trust: bool) -> Result<DiscoveredPeer> {
+        Ok(self.pair_from_qr_detailed(uri, trust).await?.peer)
+    }
+
+    /// Parse a QR pairing URI and also return any embedded hotspot credentials
+    /// so the caller can programmatically join the peer's Wi-Fi hotspot.
+    pub async fn pair_from_qr_detailed(&self, uri: &str, trust: bool) -> Result<QrPairOutcome> {
         let payload = decode_pairing_uri(uri, unix_now())
             .map_err(|e| EngineError::Pairing(e.to_string()))?;
         let peer_id = DeviceId::from_pubkey(&payload.pubkey);
@@ -464,7 +519,10 @@ impl Engine {
             peer_id,
             peer_name: payload.name,
         });
-        Ok(peer)
+        Ok(QrPairOutcome {
+            peer,
+            hotspot: payload.hotspot,
+        })
     }
 
     /// Start a 6-digit PIN pairing window (single-use, max 3 attempts).
