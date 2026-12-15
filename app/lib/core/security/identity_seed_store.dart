@@ -7,7 +7,11 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 /// (Keychain on Apple platforms, Keystore on Android, libsecret/WinCred on desktop).
 class IdentitySeedStore {
   IdentitySeedStore({FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage =
+          storage ??
+          const FlutterSecureStorage(
+            mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+          );
 
   static const _seedKey = 'near_share_ed25519_seed_v1';
   final FlutterSecureStorage _storage;
