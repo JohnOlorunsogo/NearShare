@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Parcelable
 import android.provider.OpenableColumns
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -155,7 +156,11 @@ class MainActivity : FlutterActivity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun <T> getParcelableExtraCompat(intent: Intent, key: String, clazz: Class<T>): T? {
+    private fun <T : Parcelable> getParcelableExtraCompat(
+        intent: Intent,
+        key: String,
+        clazz: Class<T>,
+    ): T? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableExtra(key, clazz)
         } else {
@@ -164,7 +169,7 @@ class MainActivity : FlutterActivity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun <T> getParcelableArrayListExtraCompat(
+    private fun <T : Parcelable> getParcelableArrayListExtraCompat(
         intent: Intent,
         key: String,
         clazz: Class<T>,
