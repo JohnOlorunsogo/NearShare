@@ -66,8 +66,50 @@ void main() {
     expect(find.text('Send'), findsOneWidget);
 
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(textContrastGuideline));
     handle.dispose();
+  });
+
+  testWidgets('Adaptive layout switches between compact bar and desktop rail', (
+    tester,
+  ) async {
+    final fake = FakeEngineRepository(
+      initialPeers: const [
+        Peer(
+          id: 'peer1',
+          pubkeyHex: 'bb',
+          name: 'Pixel 9 Pro',
+          model: 'android',
+          addrs: ['192.168.1.20:52188'],
+          trusted: true,
+        ),
+        Peer(
+          id: 'peer2',
+          pubkeyHex: 'cc',
+          name: 'Studio Display Mac',
+          model: 'macos',
+          addrs: ['192.168.1.21:52188'],
+          trusted: false,
+        ),
+      ],
+    );
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(buildTestApp(fake));
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byType(NavigationRail), findsNothing);
+
+    tester.view.physicalSize = const Size(1100, 800);
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.text('Near Share'), findsOneWidget);
   });
 
   testWidgets('SAS dialog confirms code and trusts device', (tester) async {
@@ -128,7 +170,7 @@ void main() {
     expect(find.text('Transfers'), findsWidgets);
   });
 
-  testWidgets('History and Trusted Devices tabs render persisted records', (
+  testWidgets('History expands file details and Trusted Devices renders list', (
     tester,
   ) async {
     final fake = FakeEngineRepository(
@@ -173,9 +215,69 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Received from Studio Mac'), findsOneWidget);
 
+    await tester.tap(find.text('Received from Studio Mac'));
+    await tester.pumpAndSettle();
+    expect(find.text('clip.mp4'), findsOneWidget);
+
     await tester.tap(find.text('Devices'));
     await tester.pumpAndSettle();
     expect(find.text('Studio Mac'), findsOneWidget);
+  });
+
+  testWidgets('Settings switches theme mode and expands diagnostics', (
+    tester,
+  ) async {
+    final fake = FakeEngineRepository();
+    await tester.pumpWidget(buildTestApp(fake));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Dark'));
+    await tester.pumpAndSettle();
+
+    final materialApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(materialApp.themeMode, ThemeMode.dark);
+
+    await tester.scrollUntilVisible(
+      find.text('Engine & thermal diagnostics'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Engine & thermal diagnostics'));
+    await tester.pumpAndSettle();
+    expect(find.text('Thermal backpressure guardrail'), findsOneWidget);
+  });
+
+  testWidgets('Nearby screen handles 2.0x text scaling without overflow', (
+    tester,
+  ) async {
+    final fake = FakeEngineRepository(
+      initialPeers: const [
+        Peer(
+          id: 'peer1',
+          pubkeyHex: 'bb',
+          name: 'Pixel 9 Pro',
+          model: 'android',
+          addrs: ['192.168.1.20:52188'],
+          trusted: true,
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
+        child: buildTestApp(fake),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pixel 9 Pro'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Pair screen renders QR matrix and generates 6-digit PIN', (
