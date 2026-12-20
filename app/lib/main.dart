@@ -4,8 +4,10 @@ import 'package:logging/logging.dart';
 
 import 'app/router.dart';
 import 'app/theme.dart';
+import 'core/engine/engine_providers.dart';
 import 'src/rust/frb_generated.dart';
 
+/// Bootstraps logging, Rust FFI bindings, and the Flutter widget tree.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   Logger.root.level = Level.INFO;
@@ -20,14 +22,15 @@ Future<void> main() async {
 }
 
 /// Root widget for the Near Share application.
-class NearShareApp extends StatefulWidget {
+class NearShareApp extends ConsumerStatefulWidget {
+  /// Creates the root [NearShareApp].
   const NearShareApp({super.key});
 
   @override
-  State<NearShareApp> createState() => _NearShareAppState();
+  ConsumerState<NearShareApp> createState() => _NearShareAppState();
 }
 
-class _NearShareAppState extends State<NearShareApp> {
+class _NearShareAppState extends ConsumerState<NearShareApp> {
   late final _router = createRouter();
 
   @override
@@ -38,11 +41,19 @@ class _NearShareAppState extends State<NearShareApp> {
 
   @override
   Widget build(BuildContext context) {
+    final themeMode = ref.watch(
+      appSettingsProvider.select(
+        (asyncVal) => asyncVal.value?.themeMode ?? ThemeMode.system,
+      ),
+    );
+
     return MaterialApp.router(
       title: 'Near Share',
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
-      themeMode: ThemeMode.system,
+      themeMode: themeMode,
+      themeAnimationDuration: const Duration(milliseconds: 250),
+      themeAnimationCurve: Curves.easeOutCubic,
       routerConfig: _router,
       debugShowCheckedModeBanner: false,
     );

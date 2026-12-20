@@ -1,5 +1,7 @@
+import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/ui/app_motion.dart';
 import '../features/devices/presentation/devices_screen.dart';
 import '../features/history/presentation/history_screen.dart';
 import '../features/nearby/presentation/nearby_screen.dart';
@@ -8,15 +10,47 @@ import '../features/settings/presentation/settings_screen.dart';
 import '../features/transfer/presentation/transfers_screen.dart';
 import 'shell.dart';
 
-/// Declarative `go_router` configuration with persistent bottom/rail tabs.
+/// Creates the declarative `go_router` configuration with animated modal
+/// routes and persistent adaptive navigation branches.
 GoRouter createRouter() {
   return GoRouter(
     initialLocation: '/nearby',
     routes: [
-      GoRoute(path: '/pair', builder: (_, _) => const PairScreen()),
+      GoRoute(
+        path: '/pair',
+        pageBuilder: (context, state) {
+          return CustomTransitionPage<void>(
+            key: state.pageKey,
+            transitionDuration: AppMotion.medium,
+            reverseTransitionDuration: AppMotion.exit,
+            child: const PairScreen(),
+            transitionsBuilder: (context, animation, secondary, child) {
+              if (MediaQuery.disableAnimationsOf(context)) {
+                return child;
+              }
+              final curved = CurvedAnimation(
+                parent: animation,
+                curve: AppMotion.enterCurve,
+                reverseCurve: AppMotion.exitCurve,
+              );
+              return FadeTransition(
+                opacity: curved,
+                child: SlideTransition(
+                  position: Tween<Offset>(
+                    begin: const Offset(0, 0.04),
+                    end: Offset.zero,
+                  ).animate(curved),
+                  child: child,
+                ),
+              );
+            },
+          );
+        },
+      ),
       StatefulShellRoute.indexedStack(
-        builder: (context, state, navigationShell) =>
-            AppShell(navigationShell: navigationShell),
+        builder: (context, state, navigationShell) {
+          return AppShell(navigationShell: navigationShell);
+        },
         branches: [
           StatefulShellBranch(
             routes: [

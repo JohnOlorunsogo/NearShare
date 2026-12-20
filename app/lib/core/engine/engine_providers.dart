@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 import 'package:path_provider/path_provider.dart';
@@ -22,46 +23,65 @@ final engineRepositoryProvider = Provider<EngineRepository>((ref) {
 });
 
 /// User-configurable settings persisted in `SharedPreferences`.
+@immutable
 class AppSettings {
+  /// Creates an [AppSettings] value.
   const AppSettings({
     required this.deviceName,
     required this.autoAcceptTrusted,
     required this.downloadDir,
+    this.themeMode = ThemeMode.system,
   });
 
+  /// Human-readable device name broadcast on the local network.
   final String deviceName;
+
+  /// Whether incoming offers from trusted devices bypass confirmation.
   final bool autoAcceptTrusted;
+
+  /// Local filesystem directory where received files are saved.
   final String downloadDir;
 
+  /// Preferred light, dark, or system appearance mode.
+  final ThemeMode themeMode;
+
+  /// Returns a copy with selectively updated fields.
   AppSettings copyWith({
     String? deviceName,
     bool? autoAcceptTrusted,
     String? downloadDir,
+    ThemeMode? themeMode,
   }) {
     return AppSettings(
       deviceName: deviceName ?? this.deviceName,
       autoAcceptTrusted: autoAcceptTrusted ?? this.autoAcceptTrusted,
       downloadDir: downloadDir ?? this.downloadDir,
+      themeMode: themeMode ?? this.themeMode,
     );
   }
 }
 
+/// Manages persisted [AppSettings] and synchronizes engine preferences.
 class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
   static const _nameKey = 'device_name';
   static const _autoAcceptKey = 'auto_accept_trusted';
+  static const _themeModeKey = 'theme_mode';
 
   @override
   Future<AppSettings> build() async {
     final prefs = await SharedPreferences.getInstance();
     final defaultName = _defaultDeviceName();
     final downloads = await _defaultDownloadDir();
+    final storedTheme = prefs.getString(_themeModeKey);
     return AppSettings(
       deviceName: prefs.getString(_nameKey) ?? defaultName,
       autoAcceptTrusted: prefs.getBool(_autoAcceptKey) ?? false,
       downloadDir: downloads,
+      themeMode: _parseThemeMode(storedTheme),
     );
   }
 
+  /// Persists and broadcasts a new [name] for this device.
   Future<void> updateDeviceName(String name) async {
     final trimmed = name.trim();
     if (trimmed.isEmpty) return;
@@ -74,6 +94,7 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
     }
   }
 
+  /// Enables or disables automatic file acceptance for trusted peers.
   Future<void> setAutoAcceptTrusted(bool enabled) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_autoAcceptKey, enabled);
@@ -82,6 +103,24 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
     if (current != null) {
       state = AsyncData(current.copyWith(autoAcceptTrusted: enabled));
     }
+  }
+
+  /// Updates and persists the application [ThemeMode].
+  Future<void> setThemeMode(ThemeMode mode) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_themeModeKey, mode.name);
+    final current = state.value;
+    if (current != null) {
+      state = AsyncData(current.copyWith(themeMode: mode));
+    }
+  }
+
+  static ThemeMode _parseThemeMode(String? raw) {
+    return switch (raw) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
   }
 
   String _defaultDeviceName() {
