@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/engine/engine_models.dart';
+import '../../../core/ui/app_components.dart';
+import '../../../core/ui/app_icons.dart';
 import '../../../core/ui/app_motion.dart';
+import '../../../core/ui/prism_tokens.dart';
 
-/// Modal dialog presenting the 6-digit commit-reveal SAS code for mutual peer
-/// verification on first contact.
+/// Cryptographic commit-reveal SAS verification ceremony dialog presenting
+/// 6 individual monospaced keycap tiles for mutual peer authentication.
 class SasVerificationDialog extends StatefulWidget {
   /// Creates a [SasVerificationDialog].
   const SasVerificationDialog({
@@ -29,23 +32,40 @@ class _SasVerificationDialogState extends State<SasVerificationDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final prism = context.prism;
 
     return AlertDialog(
-      icon: Container(
-        width: 48,
-        height: 48,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: scheme.primaryContainer,
-        ),
-        child: ExcludeSemantics(
-          child: Icon(Icons.shield_outlined, color: scheme.onPrimaryContainer),
+      icon: Center(
+        child: Container(
+          width: 64,
+          height: 64,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: prism.signalTrustSoft,
+            border: Border.all(
+              color: prism.signalTrust.withValues(alpha: 0.35),
+            ),
+          ),
+          child: const Center(
+            child: PrismLottie(
+              assetPath: AppAssets.animShieldLock,
+              width: 52,
+              height: 52,
+            ),
+          ),
         ),
       ),
-      title: const Text('Verify security code', textAlign: TextAlign.center),
+      title: Text(
+        'Verify security code',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontWeight: FontWeight.w800,
+          color: prism.inkPrimary,
+          letterSpacing: -0.3,
+        ),
+      ),
       content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 360),
+        constraints: const BoxConstraints(maxWidth: 380),
         child: SingleChildScrollView(
           child: FadeSlideEntrance(
             offsetY: 8,
@@ -54,36 +74,26 @@ class _SasVerificationDialogState extends State<SasVerificationDialog> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Make sure this 6-digit code matches the one displayed on '
-                  '${widget.prompt.peerName}.',
+                  'Confirm these 6 digits match the mTLS handshake code shown '
+                  'on ${widget.prompt.peerName}.',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(
-                    color: scheme.onSurfaceVariant,
+                    color: prism.inkSecondary,
+                    height: 1.45,
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 18),
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    vertical: 18,
-                    horizontal: 16,
+                    vertical: 16,
+                    horizontal: 12,
                   ),
                   decoration: BoxDecoration(
-                    color: scheme.primaryContainer,
+                    color: prism.surface2,
                     borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: prism.borderStrong),
                   ),
-                  child: Semantics(
-                    label: 'Security code ${widget.prompt.sasCode}',
-                    child: Text(
-                      widget.prompt.sasCode,
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 5,
-                        color: scheme.onPrimaryContainer,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
+                  child: CryptoDigitKeycaps(code: widget.prompt.sasCode),
                 ),
                 const SizedBox(height: 14),
                 CheckboxListTile(
@@ -93,11 +103,17 @@ class _SasVerificationDialogState extends State<SasVerificationDialog> {
                   ),
                   value: _trustDevice,
                   onChanged: (v) => setState(() => _trustDevice = v ?? false),
-                  title: const Text(
+                  title: Text(
                     'Trust this device',
-                    style: TextStyle(fontWeight: FontWeight.w600),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: prism.inkPrimary,
+                    ),
                   ),
-                  subtitle: const Text('Skip code verification next time'),
+                  subtitle: Text(
+                    'Pin Ed25519 certificate for future transfers',
+                    style: TextStyle(fontSize: 12.5, color: prism.inkMuted),
+                  ),
                   controlAffinity: ListTileControlAffinity.leading,
                 ),
               ],
@@ -113,12 +129,13 @@ class _SasVerificationDialogState extends State<SasVerificationDialog> {
           },
           child: const Text('Codes differ'),
         ),
-        FilledButton(
+        FilledButton.icon(
           onPressed: () {
             Navigator.of(context).pop();
             widget.onDecision(matches: true, trust: _trustDevice);
           },
-          child: const Text('Codes match'),
+          icon: const Icon(AppIcons.check, size: 17),
+          label: const Text('Codes match'),
         ),
       ],
     );

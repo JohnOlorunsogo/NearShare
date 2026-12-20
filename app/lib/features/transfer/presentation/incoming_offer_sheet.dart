@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../../core/engine/engine_models.dart';
 import '../../../core/ui/app_components.dart';
+import '../../../core/ui/app_icons.dart';
 import '../../../core/ui/app_motion.dart';
+import '../../../core/ui/app_typography.dart';
+import '../../../core/ui/prism_tokens.dart';
 
-/// Modal bottom sheet presented when a nearby peer offers files to this device.
+/// Enterprise modal bottom sheet presented when a nearby peer offers files.
 class IncomingOfferSheet extends StatelessWidget {
   /// Creates an [IncomingOfferSheet].
   const IncomingOfferSheet({
@@ -22,28 +25,28 @@ class IncomingOfferSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final prism = context.prism;
     final noun = offer.files.length == 1 ? 'file' : 'files';
 
     return SafeArea(
       child: Center(
         heightFactor: 1,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 540),
+          constraints: const BoxConstraints(maxWidth: 560),
           child: FadeSlideEntrance(
             offsetY: 16,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+              padding: const EdgeInsets.fromLTRB(22, 12, 22, 24),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Center(
                     child: Container(
-                      width: 36,
+                      width: 38,
                       height: 4,
                       decoration: BoxDecoration(
-                        color: scheme.outlineVariant,
+                        color: prism.borderStrong,
                         borderRadius: BorderRadius.circular(999),
                       ),
                     ),
@@ -52,17 +55,21 @@ class IncomingOfferSheet extends StatelessWidget {
                   Row(
                     children: [
                       Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: scheme.primaryContainer,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 10,
                         ),
-                        child: ExcludeSemantics(
-                          child: Icon(
-                            Icons.south_west_rounded,
-                            color: scheme.onPrimaryContainer,
+                        decoration: BoxDecoration(
+                          color: prism.brandSoft,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: prism.brand.withValues(alpha: 0.3),
                           ),
+                        ),
+                        child: const PrismLottie(
+                          assetPath: AppAssets.animTransferBeam,
+                          width: 46,
+                          height: 24,
                         ),
                       ),
                       const SizedBox(width: 14),
@@ -71,20 +78,24 @@ class IncomingOfferSheet extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
+                              'INCOMING PAYLOAD',
+                              style: AppTypography.overline(prism.inkMuted),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
                               '${offer.peerName} wants to share',
                               style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
+                                fontWeight: FontWeight.w800,
+                                color: prism.inkPrimary,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
                               '${offer.files.length} $noun • '
                               '${formatBytes(offer.totalBytes)}',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
+                              style: AppTypography.mono(
+                                color: prism.inkSecondary,
+                                fontSize: 12,
                               ),
                             ),
                           ],
@@ -93,56 +104,61 @@ class IncomingOfferSheet extends StatelessWidget {
                       if (offer.peerTrusted)
                         AnimatedStatusPill(
                           label: 'Trusted',
-                          icon: Icons.verified_user_outlined,
-                          backgroundColor: scheme.secondaryContainer,
-                          foregroundColor: scheme.onSecondaryContainer,
+                          icon: AppIcons.trusted,
+                          backgroundColor: prism.signalTrustSoft,
+                          foregroundColor: prism.signalTrust,
                         ),
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 18),
                   ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 220),
+                    constraints: const BoxConstraints(maxHeight: 230),
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: scheme.surfaceContainer,
+                        color: prism.surface2,
                         borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: prism.borderSubtle),
                       ),
                       child: ListView.separated(
                         shrinkWrap: true,
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
-                          vertical: 6,
+                          vertical: 8,
                         ),
                         itemCount: offer.files.length,
                         separatorBuilder: (_, _) => const Divider(height: 1),
                         itemBuilder: (context, index) {
                           final file = offer.files[index];
-                          return ListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            leading: ExcludeSemantics(
-                              child: Icon(
-                                _iconForFileName(file.name),
-                                color: scheme.primary,
-                                size: 20,
-                              ),
-                            ),
-                            title: Text(
-                              file.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            trailing: Text(
-                              formatBytes(file.size),
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Row(
+                              children: [
+                                DuotoneSvgBadge.forFileName(
+                                  file.name,
+                                  size: 36,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    file.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13.5,
+                                      color: prism.inkPrimary,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  formatBytes(file.size),
+                                  style: AppTypography.mono(
+                                    color: prism.inkMuted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
                             ),
                           );
                         },
@@ -168,7 +184,7 @@ class IncomingOfferSheet extends StatelessWidget {
                             Navigator.of(context).pop();
                             onRespond(accept: true);
                           },
-                          icon: const Icon(Icons.check_rounded, size: 18),
+                          icon: const Icon(AppIcons.check, size: 17),
                           label: const Text('Accept'),
                         ),
                       ),
@@ -181,30 +197,5 @@ class IncomingOfferSheet extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  IconData _iconForFileName(String name) {
-    final lower = name.toLowerCase();
-    if (lower.endsWith('.png') ||
-        lower.endsWith('.jpg') ||
-        lower.endsWith('.jpeg') ||
-        lower.endsWith('.webp') ||
-        lower.endsWith('.heic')) {
-      return Icons.image_outlined;
-    }
-    if (lower.endsWith('.mp4') ||
-        lower.endsWith('.mov') ||
-        lower.endsWith('.mkv')) {
-      return Icons.videocam_outlined;
-    }
-    if (lower.endsWith('.pdf')) {
-      return Icons.picture_as_pdf_outlined;
-    }
-    if (lower.endsWith('.zip') ||
-        lower.endsWith('.tar') ||
-        lower.endsWith('.gz')) {
-      return Icons.folder_zip_outlined;
-    }
-    return Icons.insert_drive_file_outlined;
   }
 }

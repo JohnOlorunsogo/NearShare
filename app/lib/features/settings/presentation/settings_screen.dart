@@ -5,11 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/engine/engine_models.dart';
 import '../../../core/engine/engine_providers.dart';
 import '../../../core/ui/app_components.dart';
+import '../../../core/ui/app_icons.dart';
 import '../../../core/ui/app_layout.dart';
 import '../../../core/ui/app_motion.dart';
+import '../../../core/ui/app_typography.dart';
+import '../../../core/ui/prism_tokens.dart';
 
-/// Clean grouped preferences screen for appearance, device identity, transfer
-/// behavior, and progressive-disclosure engine diagnostics.
+/// Enterprise preferences studio featuring a branded identity banner, visual
+/// theme preview cards, device broadcast settings, and collapsible Rust
+/// `ns_core` & thermal telemetry.
 class SettingsScreen extends ConsumerStatefulWidget {
   /// Creates a [SettingsScreen].
   const SettingsScreen({super.key});
@@ -40,7 +44,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         builder: (context, constraints) {
           final padding = AppSpacing.pagePaddingForWidth(constraints.maxWidth);
           return ResponsivePageBody(
-            maxWidth: 680,
+            maxWidth: 740,
             child: settingsAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (err, _) => Center(
@@ -58,24 +62,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   padding: padding,
                   children: [
                     FadeSlideEntrance(
-                      child: _AppearanceSection(
+                      child: _BrandIdentityHeader(version: version),
+                    ),
+                    const SizedBox(height: 22),
+                    FadeSlideEntrance(
+                      delay: AppMotion.staggerDelay(context, 1),
+                      child: _AppearanceStudioSection(
                         themeMode: settings.themeMode,
                         onChanged: (mode) => ref
                             .read(appSettingsProvider.notifier)
                             .setThemeMode(mode),
                       ),
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 22),
                     FadeSlideEntrance(
-                      delay: AppMotion.staggerDelay(context, 1),
+                      delay: AppMotion.staggerDelay(context, 2),
                       child: _IdentitySection(
                         controller: _nameController,
                         onSave: () => _saveName(context),
                       ),
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 22),
                     FadeSlideEntrance(
-                      delay: AppMotion.staggerDelay(context, 2),
+                      delay: AppMotion.staggerDelay(context, 3),
                       child: _SharingBehaviorSection(
                         autoAcceptTrusted: settings.autoAcceptTrusted,
                         downloadDir: settings.downloadDir,
@@ -84,9 +93,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             .setAutoAcceptTrusted(val),
                       ),
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 22),
                     FadeSlideEntrance(
-                      delay: AppMotion.staggerDelay(context, 3),
+                      delay: AppMotion.staggerDelay(context, 4),
                       child: _DiagnosticsSection(version: version, boot: boot),
                     ),
                   ],
@@ -110,8 +119,59 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 }
 
-class _AppearanceSection extends StatelessWidget {
-  const _AppearanceSection({required this.themeMode, required this.onChanged});
+class _BrandIdentityHeader extends StatelessWidget {
+  const _BrandIdentityHeader({required this.version});
+
+  final String version;
+
+  @override
+  Widget build(BuildContext context) {
+    final prism = context.prism;
+    return PrismCard(
+      padding: const EdgeInsets.all(18),
+      child: Row(
+        children: [
+          const BrandLogoMark(size: 52),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Near Share',
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.4,
+                    color: prism.inkPrimary,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  'Zero-trust peer-to-peer QUIC spatial mesh',
+                  style: TextStyle(fontSize: 13, color: prism.inkSecondary),
+                ),
+              ],
+            ),
+          ),
+          AnimatedStatusPill(
+            label: version,
+            icon: AppIcons.engine,
+            backgroundColor: prism.surface2,
+            foregroundColor: prism.inkSecondary,
+            monospace: true,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AppearanceStudioSection extends StatelessWidget {
+  const _AppearanceStudioSection({
+    required this.themeMode,
+    required this.onChanged,
+  });
 
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onChanged;
@@ -122,34 +182,146 @@ class _AppearanceSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SectionHeader(title: 'Appearance'),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: SegmentedButton<ThemeMode>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment<ThemeMode>(
-                  value: ThemeMode.system,
-                  icon: Icon(Icons.brightness_auto_rounded, size: 18),
-                  label: Text('System'),
-                ),
-                ButtonSegment<ThemeMode>(
-                  value: ThemeMode.light,
-                  icon: Icon(Icons.light_mode_outlined, size: 18),
-                  label: Text('Light'),
-                ),
-                ButtonSegment<ThemeMode>(
-                  value: ThemeMode.dark,
-                  icon: Icon(Icons.dark_mode_outlined, size: 18),
-                  label: Text('Dark'),
-                ),
-              ],
-              selected: <ThemeMode>{themeMode},
-              onSelectionChanged: (set) => onChanged(set.first),
+        Row(
+          children: [
+            Expanded(
+              child: _ThemePreviewCard(
+                label: 'System',
+                icon: AppIcons.themeSystem,
+                canvasColor: const Color(0xFFE2E8F0),
+                cardColor: const Color(0xFF1E293B),
+                accentColor: const Color(0xFF4F46E5),
+                selected: themeMode == ThemeMode.system,
+                onTap: () => onChanged(ThemeMode.system),
+              ),
             ),
-          ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _ThemePreviewCard(
+                label: 'Light',
+                icon: AppIcons.themeLight,
+                canvasColor: const Color(0xFFF8FAFC),
+                cardColor: const Color(0xFFFFFFFF),
+                accentColor: const Color(0xFF4F46E5),
+                selected: themeMode == ThemeMode.light,
+                onTap: () => onChanged(ThemeMode.light),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _ThemePreviewCard(
+                label: 'Dark',
+                icon: AppIcons.themeDark,
+                canvasColor: const Color(0xFF0B0F17),
+                cardColor: const Color(0xFF182234),
+                accentColor: const Color(0xFF6366F1),
+                selected: themeMode == ThemeMode.dark,
+                onTap: () => onChanged(ThemeMode.dark),
+              ),
+            ),
+          ],
         ),
       ],
+    );
+  }
+}
+
+class _ThemePreviewCard extends StatelessWidget {
+  const _ThemePreviewCard({
+    required this.label,
+    required this.icon,
+    required this.canvasColor,
+    required this.cardColor,
+    required this.accentColor,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final Color canvasColor;
+  final Color cardColor;
+  final Color accentColor;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final prism = context.prism;
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: PrismCard(
+        onTap: onTap,
+        padding: const EdgeInsets.all(12),
+        borderColor: selected ? prism.brand : prism.borderSubtle,
+        backgroundColor: selected ? prism.brandSoft : prism.surface1,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ExcludeSemantics(
+              child: Container(
+                height: 44,
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: canvasColor,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: prism.borderSubtle),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      width: 24,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: accentColor,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                    Container(
+                      height: 14,
+                      decoration: BoxDecoration(
+                        color: cardColor,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                ExcludeSemantics(
+                  child: Icon(
+                    selected ? AppIcons.checkCircle : icon,
+                    size: 15,
+                    color: selected ? prism.brand : prism.inkMuted,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                      color: prism.inkPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -165,31 +337,28 @@ class _IdentitySection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SectionHeader(title: 'This device'),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  controller: controller,
-                  decoration: const InputDecoration(
-                    labelText: 'Device name',
-                    helperText: 'Shown to nearby people on your local network',
-                  ),
-                  onSubmitted: (_) => onSave(),
+        const SectionHeader(title: 'Broadcast identity'),
+        PrismCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: controller,
+                decoration: const InputDecoration(
+                  labelText: 'Device name',
+                  helperText: 'Advertised via mDNS, Bonjour, and BLE proximity',
                 ),
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton.tonal(
-                    onPressed: onSave,
-                    child: const Text('Save name'),
-                  ),
+                onSubmitted: (_) => onSave(),
+              ),
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.tonal(
+                  onPressed: onSave,
+                  child: const Text('Save name'),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ],
@@ -210,54 +379,88 @@ class _SharingBehaviorSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final prism = context.prism;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SectionHeader(title: 'Sharing'),
-        Card(
+        const SectionHeader(title: 'Sharing & storage'),
+        PrismCard(
+          padding: EdgeInsets.zero,
           child: Column(
             children: [
               SwitchListTile(
                 contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 4,
+                  horizontal: 18,
+                  vertical: 6,
                 ),
                 value: autoAcceptTrusted,
                 onChanged: onToggleAutoAccept,
-                title: const Text(
+                title: Text(
                   'Auto-accept from trusted devices',
-                  style: TextStyle(fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: prism.inkPrimary,
+                  ),
                 ),
-                subtitle: const Text(
-                  'Receive files immediately without a confirmation sheet',
+                subtitle: Text(
+                  'Stream incoming files immediately when Ed25519 key is pinned',
+                  style: TextStyle(fontSize: 12.5, color: prism.inkSecondary),
                 ),
               ),
               const Divider(height: 1),
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 4,
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 12,
                 ),
-                leading: ExcludeSemantics(
-                  child: Icon(Icons.folder_outlined, color: scheme.primary),
-                ),
-                title: const Text(
-                  'Download folder',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-                subtitle: Text(downloadDir),
-                trailing: IconButton(
-                  tooltip: 'Copy download folder path',
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: downloadDir));
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Folder path copied')),
-                      );
-                    }
-                  },
-                  icon: const Icon(Icons.copy_rounded, size: 18),
+                child: Row(
+                  children: [
+                    const DuotoneSvgBadge(
+                      assetPath: AppAssets.fileFolder,
+                      size: 38,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Download folder',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: prism.inkPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            downloadDir,
+                            style: AppTypography.mono(
+                              color: prism.inkMuted,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Copy download folder path',
+                      onPressed: () async {
+                        await Clipboard.setData(
+                          ClipboardData(text: downloadDir),
+                        );
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Folder path copied')),
+                          );
+                        }
+                      },
+                      icon: Icon(
+                        AppIcons.copy,
+                        size: 17,
+                        color: prism.inkSecondary,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -283,62 +486,67 @@ class _DiagnosticsSectionState extends State<_DiagnosticsSection> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final prism = context.prism;
     final duration = AppMotion.duration(context, AppMotion.medium);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SectionHeader(title: 'Advanced'),
-        Card(
-          clipBehavior: Clip.antiAlias,
+        const SectionHeader(title: 'Telemetry & runtime'),
+        PrismCard(
+          padding: EdgeInsets.zero,
           child: Column(
             children: [
-              InkWell(
-                onTap: () => setState(() => _expanded = !_expanded),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Row(
-                    children: [
-                      ExcludeSemantics(
-                        child: Icon(
-                          Icons.memory_rounded,
-                          color: scheme.primary,
+              Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: () => setState(() => _expanded = !_expanded),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      children: [
+                        const DuotoneSvgBadge(
+                          assetPath: AppAssets.badgeQuic,
+                          size: 38,
                         ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Engine & thermal diagnostics',
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w700,
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Engine & thermal diagnostics',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 14,
+                                  color: prism.inkPrimary,
+                                ),
                               ),
-                            ),
-                            Text(
-                              widget.version,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
+                              const SizedBox(height: 2),
+                              Text(
+                                widget.version,
+                                style: AppTypography.mono(
+                                  color: prism.inkMuted,
+                                  fontSize: 11.5,
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      AnimatedRotation(
-                        turns: _expanded ? 0.5 : 0,
-                        duration: duration,
-                        curve: AppMotion.enterCurve,
-                        child: ExcludeSemantics(
-                          child: Icon(
-                            Icons.expand_more_rounded,
-                            color: scheme.onSurfaceVariant,
+                            ],
                           ),
                         ),
-                      ),
-                    ],
+                        AnimatedRotation(
+                          turns: _expanded ? 0.5 : 0,
+                          duration: duration,
+                          curve: AppMotion.enterCurve,
+                          child: ExcludeSemantics(
+                            child: Icon(
+                              AppIcons.chevronDown,
+                              size: 18,
+                              color: prism.inkMuted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -348,41 +556,71 @@ class _DiagnosticsSectionState extends State<_DiagnosticsSection> {
                 child: _expanded
                     ? DecoratedBox(
                         decoration: BoxDecoration(
-                          color: scheme.surfaceContainer,
                           border: Border(
-                            top: BorderSide(color: scheme.outlineVariant),
+                            top: BorderSide(color: prism.borderSubtle),
                           ),
                         ),
-                        child: Column(
-                          children: [
-                            ListTile(
-                              leading: const ExcludeSemantics(
-                                child: Icon(Icons.hub_outlined, size: 20),
-                              ),
-                              title: const Text('Core engine'),
-                              subtitle: Text(
-                                widget.boot.when(
-                                  data: (info) =>
-                                      'Device ID ${info.deviceId} • '
-                                      'Port ${info.port}',
-                                  loading: () => 'Starting...',
-                                  error: (e, _) => 'Error: $e',
+                        child: Material(
+                          color: prism.surface2,
+                          child: Column(
+                            children: [
+                              ListTile(
+                                leading: ExcludeSemantics(
+                                  child: Icon(
+                                    AppIcons.networkNode,
+                                    size: 19,
+                                    color: prism.brand,
+                                  ),
+                                ),
+                                title: Text(
+                                  'Core engine',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: prism.inkPrimary,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  widget.boot.when(
+                                    data: (info) =>
+                                        'Device ID ${info.deviceId} • '
+                                        'Port ${info.port}',
+                                    loading: () => 'Starting...',
+                                    error: (e, _) => 'Error: $e',
+                                  ),
+                                  style: AppTypography.mono(
+                                    color: prism.inkSecondary,
+                                    fontSize: 11.5,
+                                  ),
                                 ),
                               ),
-                            ),
-                            const Divider(height: 1),
-                            const ListTile(
-                              leading: ExcludeSemantics(
-                                child: Icon(Icons.thermostat_rounded, size: 20),
+                              const Divider(height: 1),
+                              ListTile(
+                                leading: ExcludeSemantics(
+                                  child: Icon(
+                                    AppIcons.thermal,
+                                    size: 19,
+                                    color: prism.signalWarn,
+                                  ),
+                                ),
+                                title: Text(
+                                  'Thermal backpressure guardrail',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: prism.inkPrimary,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  'Automatically paces chunk streaming by 15% '
+                                  'above 42°C and restores full radio throughput '
+                                  'below 39°C.',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: prism.inkSecondary,
+                                  ),
+                                ),
                               ),
-                              title: Text('Thermal backpressure guardrail'),
-                              subtitle: Text(
-                                'Automatically paces chunk streaming by 15% '
-                                'above 42°C and restores full speed below '
-                                '39°C.',
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       )
                     : const SizedBox.shrink(),
