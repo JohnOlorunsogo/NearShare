@@ -1,6 +1,7 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
+import 'package:lottie/lottie.dart';
+
+import 'prism_tokens.dart';
 
 /// Centralized motion tokens and reduced-motion helpers for Near Share.
 abstract final class AppMotion {
@@ -19,7 +20,7 @@ abstract final class AppMotion {
   /// Deceleration curve for elements entering or settling into view.
   static const Curve enterCurve = Curves.easeOutCubic;
 
-  /// Gentle spring-like curve for focal badges and empty-state icons.
+  /// Tactile spring-like curve for sliding thumbs and keycap reveals.
   static const Curve springCurve = Curves.easeOutBack;
 
   /// Acceleration curve for elements leaving the screen.
@@ -50,7 +51,7 @@ class FadeSlideEntrance extends StatefulWidget {
   const FadeSlideEntrance({
     required this.child,
     this.delay = Duration.zero,
-    this.offsetY = 12,
+    this.offsetY = 10,
     super.key,
   });
 
@@ -123,8 +124,8 @@ class _FadeSlideEntranceState extends State<FadeSlideEntrance>
   }
 }
 
-/// Provides subtle tactile scale feedback (`0.98x`) while a card or control is
-/// pressed, keeping layout bounds stable.
+/// Provides subtle tactile scale feedback (`0.985x`) while a card or control
+/// is pressed, keeping layout bounds completely stable.
 class PressableScale extends StatefulWidget {
   /// Creates a [PressableScale].
   const PressableScale({required this.child, this.enabled = true, super.key});
@@ -165,65 +166,73 @@ class _PressableScaleState extends State<PressableScale> {
   }
 }
 
-/// Animated concentric radar avatar that sweeps finite discovery ripples on
-/// mount, state updates, or user tap, settling cleanly for battery efficiency
-/// and reduced-motion accessibility.
-class RadarPulseAvatar extends StatefulWidget {
-  /// Creates a [RadarPulseAvatar].
-  const RadarPulseAvatar({
-    required this.icon,
-    this.radius = 28,
-    this.pulseTrigger = 0,
-    this.activeColor,
+/// Plays a bundled Lottie `.json` vector animation cleanly on mount, state
+/// updates ([trigger]), or user tap while respecting system reduced-motion
+/// preferences and settling onto a balanced resting frame.
+class PrismLottie extends StatefulWidget {
+  /// Creates a [PrismLottie] player.
+  const PrismLottie({
+    required this.assetPath,
+    this.width = 72,
+    this.height = 72,
+    this.trigger = 0,
+    this.restProgress = 0.52,
     super.key,
   });
 
-  /// Central vector icon inside the radar badge.
-  final IconData icon;
+  /// Bundled `.json` path under `assets/animations/`.
+  final String assetPath;
 
-  /// Radius of the inner circular badge.
-  final double radius;
+  /// Visual width in logical pixels.
+  final double width;
 
-  /// Incrementing value that triggers a fresh radar wave sweep.
-  final int pulseTrigger;
+  /// Visual height in logical pixels.
+  final double height;
 
-  /// Optional accent color override for the radar waves and badge.
-  final Color? activeColor;
+  /// Incrementing value that triggers a fresh animation sweep.
+  final Object trigger;
+
+  /// Resting keyframe in `[0.0, 1.0]` once the sweep completes or under
+  /// reduced motion.
+  final double restProgress;
 
   @override
-  State<RadarPulseAvatar> createState() => _RadarPulseAvatarState();
+  State<PrismLottie> createState() => _PrismLottieState();
 }
 
-class _RadarPulseAvatarState extends State<RadarPulseAvatar>
+class _PrismLottieState extends State<PrismLottie>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1600),
+    duration: const Duration(milliseconds: 1500),
   );
-  bool _didInitialSweep = false;
+  bool _loaded = false;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_didInitialSweep) return;
-    _didInitialSweep = true;
-    _triggerSweep();
-  }
-
-  @override
-  void didUpdateWidget(covariant RadarPulseAvatar oldWidget) {
+  void didUpdateWidget(covariant PrismLottie oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.pulseTrigger != widget.pulseTrigger) {
-      _triggerSweep();
+    if (_loaded && oldWidget.trigger != widget.trigger) {
+      _playSweep();
     }
   }
 
-  void _triggerSweep() {
+  void _playSweep() {
+    if (!mounted) return;
     if (MediaQuery.disableAnimationsOf(context)) {
-      _controller.value = 0;
+      _controller.value = widget.restProgress;
       return;
     }
-    _controller.forward(from: 0);
+    _controller
+      ..reset()
+      ..forward().then((_) {
+        if (mounted) {
+          _controller.animateTo(
+            widget.restProgress,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      });
   }
 
   @override
@@ -234,49 +243,25 @@ class _RadarPulseAvatarState extends State<RadarPulseAvatar>
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final accent = widget.activeColor ?? scheme.primary;
-    final outerExtent = widget.radius * 2 + 24;
-
     return RepaintBoundary(
       child: GestureDetector(
-        onTap: _triggerSweep,
-        behavior: HitTestBehavior.opaque,
-        child: SizedBox(
-          width: outerExtent,
-          height: outerExtent,
-          child: AnimatedBuilder(
-            animation: _controller,
-            builder: (context, child) {
-              return CustomPaint(
-                painter: _RadarRingPainter(
-                  progress: _controller.value,
-                  color: accent,
-                  innerRadius: widget.radius,
-                ),
-                child: child,
-              );
-            },
-            child: Center(
-              child: Container(
-                width: widget.radius * 2,
-                height: widget.radius * 2,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: accent.withValues(alpha: 0.14),
-                  border: Border.all(
-                    color: accent.withValues(alpha: 0.28),
-                    width: 1.5,
-                  ),
-                ),
-                child: ExcludeSemantics(
-                  child: Icon(
-                    widget.icon,
-                    color: accent,
-                    size: widget.radius * 0.92,
-                  ),
-                ),
-              ),
+        onTap: _loaded ? _playSweep : null,
+        behavior: HitTestBehavior.translucent,
+        child: ExcludeSemantics(
+          child: SizedBox(
+            width: widget.width,
+            height: widget.height,
+            child: Lottie.asset(
+              widget.assetPath,
+              controller: _controller,
+              width: widget.width,
+              height: widget.height,
+              fit: BoxFit.contain,
+              onLoaded: (composition) {
+                _loaded = true;
+                _controller.duration = composition.duration;
+                _playSweep();
+              },
             ),
           ),
         ),
@@ -285,50 +270,15 @@ class _RadarPulseAvatarState extends State<RadarPulseAvatar>
   }
 }
 
-class _RadarRingPainter extends CustomPainter {
-  const _RadarRingPainter({
-    required this.progress,
-    required this.color,
-    required this.innerRadius,
-  });
-
-  final double progress;
-  final Color color;
-  final double innerRadius;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (progress <= 0 || progress >= 1) return;
-    final center = size.center(Offset.zero);
-    final maxRadius = math.min(size.width, size.height) / 2;
-
-    for (var wave = 0; wave < 2; wave++) {
-      final shifted = (progress - wave * 0.24).clamp(0.0, 1.0);
-      if (shifted <= 0) continue;
-      final eased = Curves.easeOutQuart.transform(shifted);
-      final radius = innerRadius + (maxRadius - innerRadius) * eased;
-      final alpha = (1.0 - eased) * 0.35;
-      final paint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.0 - eased
-        ..color = color.withValues(alpha: alpha);
-      canvas.drawCircle(center, radius, paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _RadarRingPainter oldDelegate) {
-    return oldDelegate.progress != progress || oldDelegate.color != color;
-  }
-}
-
-/// Smoothly interpolates determinate or indeterminate transfer progress bars.
+/// Smoothly interpolates determinate or indeterminate transfer progress bars
+/// with the signature Sonic Indigo -> Cyan -> Emerald prism gradient.
 class AnimatedProgressBar extends StatelessWidget {
   /// Creates an [AnimatedProgressBar].
   const AnimatedProgressBar({
     required this.value,
     required this.semanticLabel,
     this.color,
+    this.usePrismGradient = true,
     this.height = 8,
     super.key,
   });
@@ -339,17 +289,19 @@ class AnimatedProgressBar extends StatelessWidget {
   /// Screen reader description of the current progress.
   final String semanticLabel;
 
-  /// Optional active bar color.
+  /// Optional solid bar color override when [usePrismGradient] is false.
   final Color? color;
+
+  /// Whether to paint the active fill with [PrismTokens.prismGradient].
+  final bool usePrismGradient;
 
   /// Height of the rounded progress track.
   final double height;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final activeColor = color ?? scheme.primary;
-    final trackColor = scheme.surfaceContainerHighest;
+    final prism = context.prism;
+    final activeColor = color ?? prism.brand;
 
     if (value == null) {
       return Semantics(
@@ -359,7 +311,7 @@ class AnimatedProgressBar extends StatelessWidget {
           child: LinearProgressIndicator(
             minHeight: height,
             color: activeColor,
-            backgroundColor: trackColor,
+            backgroundColor: prism.surface3,
           ),
         ),
       );
@@ -373,13 +325,27 @@ class AnimatedProgressBar extends StatelessWidget {
         duration: duration,
         curve: AppMotion.enterCurve,
         builder: (context, animatedValue, _) {
-          return ClipRRect(
-            borderRadius: BorderRadius.circular(height),
-            child: LinearProgressIndicator(
-              value: animatedValue,
-              minHeight: height,
-              color: activeColor,
-              backgroundColor: trackColor,
+          return Container(
+            height: height,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: prism.surface3,
+              borderRadius: BorderRadius.circular(height),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FractionallySizedBox(
+                widthFactor: animatedValue,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: usePrismGradient ? prism.prismGradient : null,
+                    color: usePrismGradient ? null : activeColor,
+                    borderRadius: BorderRadius.circular(height),
+                  ),
+                  child: SizedBox(height: height, width: double.infinity),
+                ),
+              ),
             ),
           );
         },

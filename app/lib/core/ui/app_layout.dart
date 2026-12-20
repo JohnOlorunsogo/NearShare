@@ -12,28 +12,31 @@ enum WindowSizeClass {
   expanded,
 }
 
-/// Shared layout spacing, radius, and responsive breakpoint tokens.
+/// Constrained spacing scale (`4/8/12/16/24/32/48`) and responsive width tokens.
 abstract final class AppSpacing {
-  /// Extra-small 4dp spacing unit.
+  /// Extra-small 4dp tight coupling unit.
   static const double xs = 4;
 
-  /// Small 8dp spacing unit.
+  /// Small 8dp element gap unit.
   static const double sm = 8;
 
-  /// Medium 12dp spacing unit.
+  /// Medium 12dp compact card gap unit.
   static const double md = 12;
 
-  /// Standard 16dp spacing unit.
+  /// Standard 16dp component padding unit.
   static const double lg = 16;
 
-  /// Large 24dp section spacing unit.
+  /// Large 24dp section separation unit.
   static const double xl = 24;
 
-  /// Extra-large 32dp hero spacing unit.
+  /// Extra-large 32dp workspace separation unit.
   static const double xxl = 32;
 
-  /// Maximum readable content width on desktop and tablet screens.
-  static const double maxContentWidth = 920;
+  /// Major 48dp hero separation unit.
+  static const double xxxl = 48;
+
+  /// Maximum width for 2-column Bento enterprise workspaces on large screens.
+  static const double maxContentWidth = 1080;
 
   /// Compact-to-medium responsive width threshold.
   static const double mediumBreakpoint = 600;
@@ -48,18 +51,18 @@ abstract final class AppSpacing {
     return WindowSizeClass.compact;
   }
 
-  /// Returns adaptive horizontal page padding for the given [width].
+  /// Returns adaptive page gutters for the given constraint [width].
   static EdgeInsets pagePaddingForWidth(double width) {
     return switch (sizeClassForWidth(width)) {
-      WindowSizeClass.compact => const EdgeInsets.fromLTRB(16, 12, 16, 28),
-      WindowSizeClass.medium => const EdgeInsets.fromLTRB(24, 16, 24, 32),
-      WindowSizeClass.expanded => const EdgeInsets.fromLTRB(32, 20, 32, 36),
+      WindowSizeClass.compact => const EdgeInsets.fromLTRB(16, 12, 16, 32),
+      WindowSizeClass.medium => const EdgeInsets.fromLTRB(24, 16, 24, 36),
+      WindowSizeClass.expanded => const EdgeInsets.fromLTRB(32, 20, 32, 40),
     };
   }
 }
 
 /// Centered responsive body wrapper that prevents edge-to-edge stretching on
-/// wide tablet and desktop windows.
+/// ultrawide desktop windows.
 class ResponsivePageBody extends StatelessWidget {
   /// Creates a [ResponsivePageBody].
   const ResponsivePageBody({
@@ -86,30 +89,6 @@ class ResponsivePageBody extends StatelessWidget {
   }
 }
 
-/// Maps peer operating system or model identifiers to clean vector icons.
-IconData deviceIconForModel(String model) {
-  final normalized = model.toLowerCase();
-  if (normalized.contains('iphone') || normalized.contains('ios')) {
-    return Icons.phone_iphone_rounded;
-  }
-  if (normalized.contains('ipad')) {
-    return Icons.tablet_mac_rounded;
-  }
-  if (normalized.contains('android') || normalized.contains('pixel')) {
-    return Icons.smartphone_rounded;
-  }
-  if (normalized.contains('mac')) {
-    return Icons.laptop_mac_rounded;
-  }
-  if (normalized.contains('win')) {
-    return Icons.desktop_windows_rounded;
-  }
-  if (normalized.contains('linux')) {
-    return Icons.computer_rounded;
-  }
-  return Icons.devices_rounded;
-}
-
 /// Formats a raw OS or model string into a clean human-friendly label.
 String formatDeviceModel(String model) {
   final trimmed = model.trim();
@@ -122,4 +101,14 @@ String formatDeviceModel(String model) {
     'linux' => 'Linux',
     _ => trimmed[0].toUpperCase() + trimmed.substring(1),
   };
+}
+
+/// Formats a hex Ed25519 public key or device ID into a concise audit-grade
+/// fingerprint (e.g., `ed25519:4f9a…c21e`).
+String formatKeyFingerprint(String hex, {String prefix = 'ed25519'}) {
+  final clean = hex.trim().toLowerCase();
+  if (clean.length <= 10) return '$prefix:$clean';
+  final head = clean.substring(0, 4);
+  final tail = clean.substring(clean.length - 4);
+  return '$prefix:$head…$tail';
 }
