@@ -6,75 +6,152 @@ import 'package:go_router/go_router.dart';
 import '../../../core/engine/engine_models.dart';
 import '../../../core/engine/engine_providers.dart';
 import '../../../core/platform/proximity_shim.dart';
+import '../../../core/ui/app_components.dart';
+import '../../../core/ui/app_layout.dart';
+import '../../../core/ui/app_motion.dart';
 
-/// Primary screen displaying this device's local status and discovered nearby
-/// peers on the local network.
+/// Primary discovery hub showing this device's readiness, proximity actions,
+/// and discovered nearby peers with one-tap sharing.
 class NearbyScreen extends ConsumerWidget {
+  /// Creates a [NearbyScreen].
   const NearbyScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final boot = ref.watch(engineBootstrapProvider);
-    final settings = ref.watch(appSettingsProvider);
-    final ui = ref.watch(engineUiProvider);
-    final repo = ref.watch(engineRepositoryProvider);
+    final deviceName = ref.watch(
+      appSettingsProvider.select((s) => s.value?.deviceName ?? 'Starting...'),
+    );
+    final peers = ref.watch(engineUiProvider.select((s) => s.peerList));
     final sharedFds = ref.watch(pendingShareItemsProvider);
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Nearby'),
         actions: [
-          IconButton(
-            tooltip: 'Pair via QR or PIN',
-            onPressed: () => context.push('/pair'),
-            icon: const Icon(Icons.qr_code_2_rounded),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: IconButton.filledTonal(
+              tooltip: 'Pair via QR or PIN',
+              onPressed: () => context.push('/pair'),
+              icon: const Icon(Icons.qr_code_2_rounded),
+            ),
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (sharedFds.isNotEmpty) ...[
-            _PendingShareBanner(
-              items: sharedFds,
-              onClear: () =>
-                  ref.read(pendingShareItemsProvider.notifier).clear(),
-            ),
-            const SizedBox(height: 12),
-          ],
-          _LocalDeviceCard(
-            deviceName: settings.value?.deviceName ?? 'Starting...',
-            boot: boot,
-            engineVersion: repo.engineVersion(),
-          ),
-          const SizedBox(height: 12),
-          const _ProximityControlsCard(),
-          const SizedBox(height: 16),
-          Text(
-            'Nearby devices',
-            style: Theme.of(context).textTheme.titleSmall
-                ?.copyWith(fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          if (ui.peerList.isEmpty)
-            const _EmptyPeersCard()
-          else
-            ...ui.peerList.map(
-              (peer) => Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: _PeerTile(
-                  peer: peer,
-                  hasPendingShare: sharedFds.isNotEmpty,
-                  onSendTap: () => sharedFds.isNotEmpty
-                      ? _sendPendingFds(context, ref, peer, sharedFds)
-                      : _pickAndSend(context, ref, peer),
-                  onSendFolderTap: () => _pickAndSendFolder(context, ref, peer),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          final padding = AppSpacing.pagePaddingForWidth(width);
+          final useTwoColumns =
+              AppSpacing.sizeClassForWidth(width) == WindowSizeClass.expanded &&
+              peers.length > 1;
+
+          return ResponsivePageBody(
+            child: ListView(
+              padding: padding,
+              children: [
+                AnimatedSwitcher(
+                  duration: AppMotion.duration(context, AppMotion.medium),
+                  switchInCurve: AppMotion.enterCurve,
+                  switchOutCurve: AppMotion.exitCurve,
+                  child: sharedFds.isEmpty
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          key: ValueKey<int>(sharedFds.length),
+                          padding: const EdgeInsets.only(bottom: 14),
+                          child: _PendingShareBanner(
+                            items: sharedFds,
+                            onClear: () => ref
+                                .read(pendingShareItemsProvider.notifier)
+                                .clear(),
+                          ),
+                        ),
                 ),
-              ),
+                FadeSlideEntrance(
+                  child: _LocalIdentityHero(
+                    deviceName: deviceName,
+                    boot: boot,
+                    peerCount: peers.length,
+                  ),
+                ),
+                const _ProximityControlsSection(),
+                const SizedBox(height: 22),
+                SectionHeader(
+                  title: 'Nearby devices',
+                  trailing: peers.isEmpty
+                      ? null
+                      : AnimatedStatusPill(
+                          label: '${peers.length} online',
+                          icon: Icons.circle,
+                          backgroundColor: Theme.of(context)
+                              .colorScheme
+                              .secondaryContainer,
+                          foregroundColor: Theme.of(context)
+                              .colorScheme
+                              .onSecondaryContainer,
+                        ),
+                ),
+                if (peers.isEmpty)
+                  EmptyStateView(
+                    icon: Icons.wifi_tethering_rounded,
+                    useRadar: true,
+                    title: 'Looking for nearby devices...',
+                    description:
+                        'Join the same Wi-Fi or personal hotspot on both '
+                        'devices, or pair directly with a code.',
+                    action: OutlinedButton.icon(
+                      onPressed: () => context.push('/pair'),
+                      icon: const Icon(Icons.qr_code_rounded, size: 18),
+                      label: const Text('Pair with QR or PIN'),
+                    ),
+                  )
+                else if (useTwoColumns)
+                  _ExpandedPeerGrid(
+                    peers: peers,
+                    sharedFds: sharedFds,
+                    onSend: (peer) =>
+                        _handleSend(context, ref, peer, sharedFds),
+                    onSendFolder: (peer) =>
+                        _pickAndSendFolder(context, ref, peer),
+                  )
+                else
+                  ...List<Widget>.generate(peers.length, (index) {
+                    final peer = peers[index];
+                    return Padding(
+                      key: ValueKey<String>(peer.id),
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: FadeSlideEntrance(
+                        delay: AppMotion.staggerDelay(context, index),
+                        child: _PeerCard(
+                          peer: peer,
+                          hasPendingShare: sharedFds.isNotEmpty,
+                          onSendTap: () =>
+                              _handleSend(context, ref, peer, sharedFds),
+                          onSendFolderTap: () =>
+                              _pickAndSendFolder(context, ref, peer),
+                        ),
+                      ),
+                    );
+                  }),
+              ],
             ),
-        ],
+          );
+        },
       ),
     );
+  }
+
+  Future<void> _handleSend(
+    BuildContext context,
+    WidgetRef ref,
+    Peer peer,
+    List<SharedFdItem> sharedFds,
+  ) {
+    if (sharedFds.isNotEmpty) {
+      return _sendPendingFds(context, ref, peer, sharedFds);
+    }
+    return _pickAndSend(context, ref, peer);
   }
 
   Future<void> _sendPendingFds(
@@ -110,9 +187,7 @@ class NearbyScreen extends ConsumerWidget {
 
     try {
       await ref.read(engineUiProvider.notifier).sendFiles(peer, [folderPath]);
-      if (context.mounted) {
-        context.go('/transfers');
-      }
+      if (context.mounted) context.go('/transfers');
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
@@ -135,9 +210,7 @@ class NearbyScreen extends ConsumerWidget {
 
     try {
       await ref.read(engineUiProvider.notifier).sendFiles(peer, paths);
-      if (context.mounted) {
-        context.go('/transfers');
-      }
+      if (context.mounted) context.go('/transfers');
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(
@@ -148,32 +221,32 @@ class NearbyScreen extends ConsumerWidget {
   }
 }
 
-class _LocalDeviceCard extends StatelessWidget {
-  const _LocalDeviceCard({
+class _LocalIdentityHero extends StatelessWidget {
+  const _LocalIdentityHero({
     required this.deviceName,
     required this.boot,
-    required this.engineVersion,
+    required this.peerCount,
   });
 
   final String deviceName;
   final AsyncValue<EngineStartInfo> boot;
-  final String engineVersion;
+  final int peerCount;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
     return Card(
+      color: scheme.surfaceContainerLow,
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(18),
         child: Row(
           children: [
-            CircleAvatar(
-              radius: 24,
-              backgroundColor: theme.colorScheme.primaryContainer,
-              child: Icon(
-                Icons.radar_rounded,
-                color: theme.colorScheme.onPrimaryContainer,
-              ),
+            RadarPulseAvatar(
+              icon: Icons.radar_rounded,
+              radius: 26,
+              pulseTrigger: peerCount,
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -181,23 +254,38 @@ class _LocalDeviceCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    deviceName,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
+                    'Visible as',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
                   const SizedBox(height: 2),
-                  boot.when(
-                    data: (info) => Text(
-                      'Ready offline • Port ${info.port} • $engineVersion',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
+                  Text(
+                    deviceName,
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.2,
                     ),
-                    loading: () => const Text('Starting local engine...'),
+                  ),
+                  const SizedBox(height: 8),
+                  boot.when(
+                    data: (_) => AnimatedStatusPill(
+                      label: 'Ready offline',
+                      icon: Icons.check_circle_outline_rounded,
+                      backgroundColor: scheme.primaryContainer,
+                      foregroundColor: scheme.onPrimaryContainer,
+                    ),
+                    loading: () => AnimatedStatusPill(
+                      label: 'Starting...',
+                      icon: Icons.hourglass_top_rounded,
+                      backgroundColor: scheme.surfaceContainerHighest,
+                      foregroundColor: scheme.onSurfaceVariant,
+                    ),
                     error: (err, _) => Text(
                       'Engine error: $err',
-                      style: TextStyle(color: theme.colorScheme.error),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.error,
+                      ),
                     ),
                   ),
                 ],
@@ -219,29 +307,102 @@ class _PendingShareBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final total = items.fold<int>(0, (sum, i) => sum + i.size);
+    final noun = items.length == 1 ? 'file' : 'files';
+
     return Card(
-      color: theme.colorScheme.secondaryContainer,
-      child: ListTile(
-        leading: const Icon(Icons.ios_share_rounded),
-        title: Text(
-          'Ready to share ${items.length} '
-          '${items.length == 1 ? 'file' : 'files'} (${formatBytes(total)})',
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        ),
-        subtitle: const Text('Tap a nearby device below to send'),
-        trailing: IconButton(
-          tooltip: 'Cancel shared files',
-          onPressed: onClear,
-          icon: const Icon(Icons.close_rounded),
+      color: scheme.primaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            ExcludeSemantics(
+              child: Icon(
+                Icons.ios_share_rounded,
+                color: scheme.onPrimaryContainer,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Ready to share ${items.length} $noun '
+                    '(${formatBytes(total)})',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onPrimaryContainer,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Tap a device below to send right away',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onPrimaryContainer,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Cancel shared files',
+              onPressed: onClear,
+              icon: Icon(Icons.close_rounded, color: scheme.onPrimaryContainer),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _PeerTile extends StatelessWidget {
-  const _PeerTile({
+class _ExpandedPeerGrid extends StatelessWidget {
+  const _ExpandedPeerGrid({
+    required this.peers,
+    required this.sharedFds,
+    required this.onSend,
+    required this.onSendFolder,
+  });
+
+  final List<Peer> peers;
+  final List<SharedFdItem> sharedFds;
+  final ValueChanged<Peer> onSend;
+  final ValueChanged<Peer> onSendFolder;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final colWidth = (constraints.maxWidth - 12) / 2;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: List<Widget>.generate(peers.length, (index) {
+            final peer = peers[index];
+            return SizedBox(
+              key: ValueKey<String>(peer.id),
+              width: colWidth,
+              child: FadeSlideEntrance(
+                delay: AppMotion.staggerDelay(context, index),
+                child: _PeerCard(
+                  peer: peer,
+                  hasPendingShare: sharedFds.isNotEmpty,
+                  onSendTap: () => onSend(peer),
+                  onSendFolderTap: () => onSendFolder(peer),
+                ),
+              ),
+            );
+          }),
+        );
+      },
+    );
+  }
+}
+
+class _PeerCard extends StatelessWidget {
+  const _PeerCard({
     required this.peer,
     required this.hasPendingShare,
     required this.onSendTap,
@@ -256,57 +417,99 @@ class _PeerTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        leading: CircleAvatar(
-          backgroundColor: peer.trusted
-              ? theme.colorScheme.secondaryContainer
-              : theme.colorScheme.surfaceContainerHighest,
-          child: Icon(
-            peer.trusted ? Icons.verified_user_outlined : Icons.devices_rounded,
-          ),
-        ),
-        title: Text(
-          peer.name,
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        ),
-        subtitle: Text(
-          '${peer.model}${peer.trusted ? ' • Trusted' : ''}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (!hasPendingShare)
-              IconButton(
-                tooltip: 'Send folder to ${peer.name}',
-                onPressed: onSendFolderTap,
-                icon: const Icon(Icons.folder_outlined),
+    final scheme = theme.colorScheme;
+
+    return PressableScale(
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: peer.trusted
+                      ? scheme.secondaryContainer
+                      : scheme.surfaceContainerHigh,
+                ),
+                child: ExcludeSemantics(
+                  child: Icon(
+                    deviceIconForModel(peer.model),
+                    color: peer.trusted
+                        ? scheme.onSecondaryContainer
+                        : scheme.onSurfaceVariant,
+                  ),
+                ),
               ),
-            FilledButton.tonalIcon(
-              onPressed: onSendTap,
-              icon: const Icon(Icons.send_rounded, size: 18),
-              label: Text(hasPendingShare ? 'Share' : 'Send'),
-            ),
-          ],
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      peer.name,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          formatDeviceModel(peer.model),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        if (peer.trusted)
+                          AnimatedStatusPill(
+                            label: 'Trusted',
+                            icon: Icons.verified_user_outlined,
+                            backgroundColor: scheme.secondaryContainer,
+                            foregroundColor: scheme.onSecondaryContainer,
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (!hasPendingShare) ...[
+                IconButton(
+                  tooltip: 'Send folder to ${peer.name}',
+                  onPressed: onSendFolderTap,
+                  icon: const Icon(Icons.folder_outlined),
+                ),
+                const SizedBox(width: 4),
+              ],
+              FilledButton.icon(
+                onPressed: onSendTap,
+                icon: const Icon(Icons.north_east_rounded, size: 18),
+                label: Text(hasPendingShare ? 'Share' : 'Send'),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _ProximityControlsCard extends ConsumerStatefulWidget {
-  const _ProximityControlsCard();
+class _ProximityControlsSection extends ConsumerStatefulWidget {
+  const _ProximityControlsSection();
 
   @override
-  ConsumerState<_ProximityControlsCard> createState() =>
-      _ProximityControlsCardState();
+  ConsumerState<_ProximityControlsSection> createState() =>
+      _ProximityControlsSectionState();
 }
 
-class _ProximityControlsCardState
-    extends ConsumerState<_ProximityControlsCard> {
+class _ProximityControlsSectionState
+    extends ConsumerState<_ProximityControlsSection> {
   late final ProximityShim _shim;
   ProximityCapabilities _caps = const ProximityCapabilities.none();
   bool _bleActive = false;
@@ -379,72 +582,36 @@ class _ProximityControlsCardState
   @override
   Widget build(BuildContext context) {
     if (!_caps.hasAny) return const SizedBox.shrink();
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: FadeSlideEntrance(
+        delay: AppMotion.staggerDelay(context, 1),
         child: Wrap(
           spacing: 10,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
+          runSpacing: 10,
           children: [
             if (_caps.supportsBle)
-              FilledButton.tonalIcon(
-                onPressed: _toggleBle,
-                icon: Icon(
-                  _bleActive
-                      ? Icons.bluetooth_searching_rounded
-                      : Icons.bluetooth_rounded,
-                  size: 18,
-                ),
-                label: Text(
-                  _bleActive ? 'Stop BLE Scan' : 'BLE Proximity (30s)',
-                ),
-              ),
+              _bleActive
+                  ? FilledButton.icon(
+                      onPressed: _toggleBle,
+                      icon: const Icon(
+                        Icons.bluetooth_searching_rounded,
+                        size: 18,
+                      ),
+                      label: const Text('Stop BLE Scan'),
+                    )
+                  : FilledButton.tonalIcon(
+                      onPressed: _toggleBle,
+                      icon: const Icon(Icons.bluetooth_rounded, size: 18),
+                      label: const Text('BLE Proximity (30s)'),
+                    ),
             if (_caps.supportsNfcRead)
               OutlinedButton.icon(
                 onPressed: _tapNfc,
                 icon: const Icon(Icons.nfc_rounded, size: 18),
                 label: const Text('Tap NFC'),
               ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptyPeersCard extends StatelessWidget {
-  const _EmptyPeersCard();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          children: [
-            Icon(
-              Icons.wifi_tethering_rounded,
-              size: 40,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Looking for nearby devices...',
-              style: theme.textTheme.titleMedium,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Make sure both devices are on the same Wi-Fi network or '
-              'connected to a phone hotspot. Public/hotel Wi-Fi with client '
-              'isolation can block local discovery.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-              textAlign: TextAlign.center,
-            ),
           ],
         ),
       ),

@@ -7,27 +7,30 @@ import '../../../core/engine/engine_models.dart';
 import '../../../core/engine/engine_providers.dart';
 import '../../../core/engine/engine_repository.dart';
 import '../../../core/platform/direct_link_shim.dart';
+import '../../../core/ui/app_layout.dart';
+import '../../../core/ui/app_motion.dart';
 import 'qr_matrix_view.dart';
 
-/// Out-of-band pairing screen supporting QR Code, 6-Digit SPAKE2 PIN, and
-/// router-free Direct Link (Android LocalOnlyHotspot / Wi-Fi Direct, Apple AWDL,
-/// and manual hotspot fallback).
+enum _PairMode { qr, pin, direct }
+
+/// Out-of-band pairing flow with a simple animated mode selector for QR Code,
+/// 6-Digit PIN (SPAKE2), and router-free Direct Link.
 class PairScreen extends ConsumerStatefulWidget {
+  /// Creates a [PairScreen].
   const PairScreen({super.key});
 
   @override
   ConsumerState<PairScreen> createState() => _PairScreenState();
 }
 
-class _PairScreenState extends ConsumerState<PairScreen>
-    with SingleTickerProviderStateMixin {
-  late final _tabs = TabController(length: 3, vsync: this);
+class _PairScreenState extends ConsumerState<PairScreen> {
   late final EngineRepository _repo;
   late final DirectLinkShim _directLink;
   final _uriController = TextEditingController();
   final _addrController = TextEditingController();
   final _pinController = TextEditingController();
 
+  _PairMode _mode = _PairMode.qr;
   PairingQrInfo? _qrInfo;
   PinPairingInfo? _pinInfo;
   DirectLinkCapabilities _caps = const DirectLinkCapabilities.none();
@@ -58,7 +61,6 @@ class _PairScreenState extends ConsumerState<PairScreen>
     } else if (_hostSession?.mode == 'wifi_direct') {
       _directLink.stopWifiDirectGroup();
     }
-    _tabs.dispose();
     _uriController.dispose();
     _addrController.dispose();
     _pinController.dispose();
@@ -94,24 +96,9 @@ class _PairScreenState extends ConsumerState<PairScreen>
     });
     try {
       final outcome = await _repo.pairFromQrDetailed(uri: uri, trust: true);
-      final hs = outcome.hotspot;
-      if (hs != null && _caps.canJoinHotspot) {
-        try {
-          await _directLink.joinHotspot(ssid: hs.ssid, psk: hs.psk);
-        } catch (joinErr) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  'Paired with ${outcome.peer.name}, but Wi-Fi join failed: '
-                  '$joinErr (connect to ${hs.ssid} manually)',
-                ),
-              ),
-            );
-          }
-        }
-      }
+      await _tryJoinOutcomeHotspot(outcome);
       if (mounted) {
+        final hs = outcome.hotspot;
         final note = hs != null && !_caps.canJoinHotspot
             ? 'Paired with ${outcome.peer.name}. Join Wi-Fi "${hs.ssid}" '
                   '(password: ${hs.psk}) to send files.'
@@ -124,6 +111,25 @@ class _PairScreenState extends ConsumerState<PairScreen>
       if (mounted) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _pairing = false);
+    }
+  }
+
+  Future<void> _tryJoinOutcomeHotspot(QrPairOutcome outcome) async {
+    final hs = outcome.hotspot;
+    if (hs == null || !_caps.canJoinHotspot) return;
+    try {
+      await _directLink.joinHotspot(ssid: hs.ssid, psk: hs.psk);
+    } catch (joinErr) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Paired with ${outcome.peer.name}, but Wi-Fi join failed: '
+              '$joinErr (connect to ${hs.ssid} manually)',
+            ),
+          ),
+        );
+      }
     }
   }
 
@@ -211,90 +217,245 @@ class _PairScreenState extends ConsumerState<PairScreen>
 
   @override
   Widget build(BuildContext context) {
+    final duration = AppMotion.duration(context, AppMotion.medium);
+
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Pair device'),
-        bottom: TabBar(
-          controller: _tabs,
-          tabs: const [
-            Tab(icon: Icon(Icons.qr_code_2_rounded), text: 'QR Code'),
-            Tab(icon: Icon(Icons.pin_outlined), text: '6-Digit PIN'),
-            Tab(icon: Icon(Icons.wifi_tethering_rounded), text: 'No Router'),
-          ],
-        ),
-      ),
-      body: Column(
-        children: [
-          if (_error != null)
-            MaterialBanner(
-              content: Text(_error!),
-              actions: [
-                TextButton(
-                  onPressed: () => setState(() => _error = null),
-                  child: const Text('Dismiss'),
+      appBar: AppBar(title: const Text('Pair device')),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final padding = AppSpacing.pagePaddingForWidth(constraints.maxWidth);
+          return ResponsivePageBody(
+            maxWidth: 640,
+            child: Column(
+              children: [
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    padding.left,
+                    8,
+                    padding.right,
+                    8,
+                  ),
+                  child: _PairModeSelector(
+                    selected: _mode,
+                    onChanged: (next) => setState(() => _mode = next),
+                  ),
+                ),
+                if (_error != null)
+                  Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: padding.left,
+                      vertical: 4,
+                    ),
+                    child: _InlineErrorCard(
+                      message: _error!,
+                      onDismiss: () => setState(() => _error = null),
+                    ),
+                  ),
+                Expanded(
+                  child: AnimatedSwitcher(
+                    duration: duration,
+                    switchInCurve: AppMotion.enterCurve,
+                    switchOutCurve: AppMotion.exitCurve,
+                    child: switch (_mode) {
+                      _PairMode.qr => _QrPairSection(
+                        key: const ValueKey<_PairMode>(_PairMode.qr),
+                        padding: padding,
+                        loadingQr: _loadingQr,
+                        pairing: _pairing,
+                        qrInfo: _qrInfo,
+                        uriController: _uriController,
+                        onRefresh: _refreshQr,
+                        onPairFromUri: _pairFromUri,
+                      ),
+                      _PairMode.pin => _PinPairSection(
+                        key: const ValueKey<_PairMode>(_PairMode.pin),
+                        padding: padding,
+                        pairing: _pairing,
+                        pinInfo: _pinInfo,
+                        addrController: _addrController,
+                        pinController: _pinController,
+                        onTogglePin: _togglePinSession,
+                        onPairWithPin: _pairWithPin,
+                      ),
+                      _PairMode.direct => _DirectLinkSection(
+                        key: const ValueKey<_PairMode>(_PairMode.direct),
+                        padding: padding,
+                        caps: _caps,
+                        startingHost: _startingHost,
+                        session: _hostSession,
+                        qr: _hostQr,
+                        showWifiQr: _showWifiQr,
+                        onToggleQrKind: () =>
+                            setState(() => _showWifiQr = !_showWifiQr),
+                        onStartHost: _startDirectHost,
+                        onStopHost: _stopDirectHost,
+                      ),
+                    },
+                  ),
                 ),
               ],
             ),
-          Expanded(
-            child: TabBarView(
-              controller: _tabs,
-              children: [
-                _buildQrTab(context),
-                _buildPinTab(context),
-                _buildDirectLinkTab(context),
-              ],
-            ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }
+}
 
-  Widget _buildQrTab(BuildContext context) {
+class _PairModeSelector extends StatelessWidget {
+  const _PairModeSelector({required this.selected, required this.onChanged});
+
+  final _PairMode selected;
+  final ValueChanged<_PairMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: double.infinity,
+      child: SegmentedButton<_PairMode>(
+        showSelectedIcon: false,
+        segments: const [
+          ButtonSegment<_PairMode>(
+            value: _PairMode.qr,
+            icon: Icon(Icons.qr_code_2_rounded, size: 18),
+            label: Text('QR Code'),
+          ),
+          ButtonSegment<_PairMode>(
+            value: _PairMode.pin,
+            icon: Icon(Icons.pin_outlined, size: 18),
+            label: Text('6-Digit PIN'),
+          ),
+          ButtonSegment<_PairMode>(
+            value: _PairMode.direct,
+            icon: Icon(Icons.wifi_tethering_rounded, size: 18),
+            label: Text('No Router'),
+          ),
+        ],
+        selected: <_PairMode>{selected},
+        onSelectionChanged: (set) => onChanged(set.first),
+      ),
+    );
+  }
+}
+
+class _InlineErrorCard extends StatelessWidget {
+  const _InlineErrorCard({required this.message, required this.onDismiss});
+
+  final String message;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      color: scheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Row(
+          children: [
+            ExcludeSemantics(
+              child: Icon(
+                Icons.error_outline_rounded,
+                color: scheme.onErrorContainer,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                message,
+                style: TextStyle(color: scheme.onErrorContainer),
+              ),
+            ),
+            TextButton(
+              onPressed: onDismiss,
+              child: Text(
+                'Dismiss',
+                style: TextStyle(color: scheme.onErrorContainer),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QrPairSection extends StatelessWidget {
+  const _QrPairSection({
+    required this.padding,
+    required this.loadingQr,
+    required this.pairing,
+    required this.qrInfo,
+    required this.uriController,
+    required this.onRefresh,
+    required this.onPairFromUri,
+    super.key,
+  });
+
+  final EdgeInsets padding;
+  final bool loadingQr;
+  final bool pairing;
+  final PairingQrInfo? qrInfo;
+  final TextEditingController uriController;
+  final VoidCallback onRefresh;
+  final VoidCallback onPairFromUri;
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final info = qrInfo;
+
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: padding,
       children: [
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.all(24),
             child: Column(
               children: [
                 Text(
-                  'Show this QR code on your device',
+                  'Scan to pair instantly',
                   style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-                const SizedBox(height: 16),
-                if (_loadingQr)
+                const SizedBox(height: 6),
+                Text(
+                  'Point the other device at this code or share the link.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 20),
+                if (loadingQr)
                   const SizedBox(
-                    height: 220,
+                    height: 224,
                     child: Center(child: CircularProgressIndicator()),
                   )
-                else if (_qrInfo != null) ...[
-                  QrMatrixView(
-                    size: _qrInfo!.qrSize,
-                    modules: _qrInfo!.qrModules,
-                  ),
-                  const SizedBox(height: 12),
-                  if (_qrInfo!.addrs.isNotEmpty)
+                else if (info != null) ...[
+                  QrMatrixView(size: info.qrSize, modules: info.qrModules),
+                  if (info.addrs.isNotEmpty) ...[
+                    const SizedBox(height: 12),
                     Text(
-                      _qrInfo!.addrs.first,
+                      info.addrs.first,
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                        color: scheme.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
-                  const SizedBox(height: 12),
+                  ],
+                  const SizedBox(height: 16),
                   Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                    spacing: 10,
+                    runSpacing: 10,
                     alignment: WrapAlignment.center,
                     children: [
-                      OutlinedButton.icon(
+                      FilledButton.tonalIcon(
                         onPressed: () async {
                           await Clipboard.setData(
-                            ClipboardData(text: _qrInfo!.uri),
+                            ClipboardData(text: info.uri),
                           );
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
@@ -308,7 +469,7 @@ class _PairScreenState extends ConsumerState<PairScreen>
                         label: const Text('Copy URI'),
                       ),
                       OutlinedButton.icon(
-                        onPressed: _refreshQr,
+                        onPressed: onRefresh,
                         icon: const Icon(Icons.refresh_rounded, size: 18),
                         label: const Text('Refresh'),
                       ),
@@ -322,27 +483,27 @@ class _PairScreenState extends ConsumerState<PairScreen>
         const SizedBox(height: 16),
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Pair with another device\'s QR URI',
+                  'Have a pairing link?',
                   style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 TextField(
-                  controller: _uriController,
+                  controller: uriController,
                   decoration: const InputDecoration(
-                    labelText: 'nearshare://pair?v=1&d=...',
-                    hintText: 'Paste pairing URI',
+                    labelText: 'Pairing URI',
+                    hintText: 'nearshare://pair?v=1&d=...',
                   ),
                 ),
                 const SizedBox(height: 12),
                 FilledButton(
-                  onPressed: _pairing ? null : _pairFromUri,
+                  onPressed: pairing ? null : onPairFromUri,
                   child: const Text('Pair from QR URI'),
                 ),
               ],
@@ -352,68 +513,112 @@ class _PairScreenState extends ConsumerState<PairScreen>
       ],
     );
   }
+}
 
-  Widget _buildPinTab(BuildContext context) {
+class _PinPairSection extends StatelessWidget {
+  const _PinPairSection({
+    required this.padding,
+    required this.pairing,
+    required this.pinInfo,
+    required this.addrController,
+    required this.pinController,
+    required this.onTogglePin,
+    required this.onPairWithPin,
+    super.key,
+  });
+
+  final EdgeInsets padding;
+  final bool pairing;
+  final PinPairingInfo? pinInfo;
+  final TextEditingController addrController;
+  final TextEditingController pinController;
+  final VoidCallback onTogglePin;
+  final VoidCallback onPairWithPin;
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final activePin = pinInfo;
+    final duration = AppMotion.duration(context, AppMotion.medium);
+
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: padding,
       children: [
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Share a 6-digit PIN (SPAKE2)',
+                  'Share a one-time 6-digit PIN',
                   style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 Text(
-                  'Single-use PIN with a 3-attempt lockout. Enter the PIN and '
-                  'address below on the other device.',
+                  'Enter this PIN and address on the other device. '
+                  'Protected by SPAKE2 with a 3-attempt limit.',
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(height: 16),
-                if (_pinInfo != null) ...[
-                  Container(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.primaryContainer,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Column(
-                      children: [
-                        Text(
-                          _pinInfo!.pin,
-                          style: theme.textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 4,
-                            color: theme.colorScheme.onPrimaryContainer,
-                          ),
-                        ),
-                        if (_pinInfo!.addrs.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            _pinInfo!.addrs.first,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onPrimaryContainer,
+                AnimatedSwitcher(
+                  duration: duration,
+                  switchInCurve: AppMotion.enterCurve,
+                  switchOutCurve: AppMotion.exitCurve,
+                  child: activePin == null
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          key: ValueKey<String>(activePin.pin),
+                          padding: const EdgeInsets.only(bottom: 16),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 18,
+                              horizontal: 16,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.primaryContainer,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Column(
+                              children: [
+                                Text(
+                                  activePin.pin,
+                                  style: theme.textTheme.headlineMedium
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 4,
+                                        color: scheme.onPrimaryContainer,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                ),
+                                if (activePin.addrs.isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    activePin.addrs.first,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: scheme.onPrimaryContainer,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
+                        ),
+                ),
                 FilledButton.tonal(
-                  onPressed: _togglePinSession,
+                  onPressed: onTogglePin,
                   child: Text(
-                    _pinInfo == null
+                    activePin == null
                         ? 'Generate 6-digit PIN'
                         : 'Stop PIN window',
                   ),
@@ -425,19 +630,19 @@ class _PairScreenState extends ConsumerState<PairScreen>
         const SizedBox(height: 16),
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Enter a peer\'s 6-digit PIN',
+                  'Connect to a peer PIN',
                   style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 12),
                 TextField(
-                  controller: _addrController,
+                  controller: addrController,
                   decoration: const InputDecoration(
                     labelText: 'Peer address (IP:Port)',
                     hintText: '192.168.1.42:52188',
@@ -445,16 +650,16 @@ class _PairScreenState extends ConsumerState<PairScreen>
                 ),
                 const SizedBox(height: 12),
                 TextField(
-                  controller: _pinController,
+                  controller: pinController,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
                     labelText: '6-digit PIN',
                     hintText: '849 201',
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 FilledButton(
-                  onPressed: _pairing ? null : _pairWithPin,
+                  onPressed: pairing ? null : onPairWithPin,
                   child: const Text('Pair with PIN'),
                 ),
               ],
@@ -464,167 +669,248 @@ class _PairScreenState extends ConsumerState<PairScreen>
       ],
     );
   }
+}
 
-  Widget _buildDirectLinkTab(BuildContext context) {
+class _DirectLinkSection extends StatelessWidget {
+  const _DirectLinkSection({
+    required this.padding,
+    required this.caps,
+    required this.startingHost,
+    required this.session,
+    required this.qr,
+    required this.showWifiQr,
+    required this.onToggleQrKind,
+    required this.onStartHost,
+    required this.onStopHost,
+    super.key,
+  });
+
+  final EdgeInsets padding;
+  final DirectLinkCapabilities caps;
+  final bool startingHost;
+  final DirectLinkHostSession? session;
+  final PairingQrInfo? qr;
+  final bool showWifiQr;
+  final VoidCallback onToggleQrKind;
+  final void Function({required bool wifiDirect}) onStartHost;
+  final VoidCallback onStopHost;
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final session = _hostSession;
-    final qr = _hostQr;
+    final scheme = theme.colorScheme;
+    final activeSession = session;
+    final activeQr = qr;
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: padding,
       children: [
-        if (_caps.supportsAwdl) ...[
+        if (caps.supportsAwdl) ...[
           Card(
             child: ListTile(
-              leading: Icon(
-                Icons.wifi_tethering_rounded,
-                color: theme.colorScheme.primary,
+              contentPadding: const EdgeInsets.all(16),
+              leading: ExcludeSemantics(
+                child: Icon(
+                  Icons.wifi_tethering_rounded,
+                  color: scheme.primary,
+                ),
               ),
               title: const Text(
                 'Apple peer-to-peer Wi-Fi (AWDL) active',
-                style: TextStyle(fontWeight: FontWeight.w600),
+                style: TextStyle(fontWeight: FontWeight.w700),
               ),
               subtitle: const Text(
-                'Nearby iPhones, iPads, and Macs discover each other directly '
-                'with Wi-Fi and Bluetooth enabled — no router needed.',
+                'Nearby Apple devices discover each other directly with '
+                'Wi-Fi and Bluetooth on — no router required.',
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
         ],
-        if (_caps.canHostHotspot || _caps.canHostWifiDirect) ...[
+        if (caps.canHostHotspot || caps.canHostWifiDirect) ...[
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'Host a router-free direct link',
+                    'Host a direct Wi-Fi link',
                     style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   Text(
-                    'Start an ephemeral local hotspot (works with iOS, Android, '
-                    'macOS, Windows, and Linux) or an Android Wi-Fi Direct group.',
+                    'Create a temporary local hotspot so another device can '
+                    'connect and share offline without a router.',
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  if (session == null)
+                  const SizedBox(height: 16),
+                  if (activeSession == null)
                     Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
+                      spacing: 10,
+                      runSpacing: 10,
                       children: [
-                        if (_caps.canHostHotspot)
+                        if (caps.canHostHotspot)
                           FilledButton.icon(
-                            onPressed: _startingHost
+                            onPressed: startingHost
                                 ? null
-                                : () => _startDirectHost(wifiDirect: false),
+                                : () => onStartHost(wifiDirect: false),
                             icon: const Icon(Icons.wifi_tethering_rounded),
                             label: const Text('Start Local Hotspot'),
                           ),
-                        if (_caps.canHostWifiDirect)
+                        if (caps.canHostWifiDirect)
                           FilledButton.tonalIcon(
-                            onPressed: _startingHost
+                            onPressed: startingHost
                                 ? null
-                                : () => _startDirectHost(wifiDirect: true),
+                                : () => onStartHost(wifiDirect: true),
                             icon: const Icon(Icons.devices_rounded),
                             label: const Text('Start Wi-Fi Direct'),
                           ),
                       ],
                     )
-                  else if (qr != null) ...[
-                    Center(
-                      child: QrMatrixView(
-                        size: _showWifiQr && qr.wifiQrSize != null
-                            ? qr.wifiQrSize!
-                            : qr.qrSize,
-                        modules: _showWifiQr && qr.wifiQrModules != null
-                            ? qr.wifiQrModules!
-                            : qr.qrModules,
-                      ),
+                  else if (activeQr != null)
+                    _ActiveHotspotView(
+                      session: activeSession,
+                      qr: activeQr,
+                      showWifiQr: showWifiQr,
+                      onToggleQrKind: onToggleQrKind,
+                      onStopHost: onStopHost,
                     ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'SSID: ${session.ssid}\nPassword: ${session.psk}\n'
-                      'Gateway: ${session.gateway}',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      alignment: WrapAlignment.center,
-                      children: [
-                        if (qr.wifiQrModules != null)
-                          OutlinedButton(
-                            onPressed: () =>
-                                setState(() => _showWifiQr = !_showWifiQr),
-                            child: Text(
-                              _showWifiQr
-                                  ? 'Show Near Share QR'
-                                  : 'Show Wi-Fi Join QR',
-                            ),
-                          ),
-                        OutlinedButton.icon(
-                          onPressed: () async {
-                            await Clipboard.setData(
-                              ClipboardData(text: qr.uri),
-                            );
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Hotspot pairing URI copied'),
-                                ),
-                              );
-                            }
-                          },
-                          icon: const Icon(Icons.copy_rounded, size: 18),
-                          label: const Text('Copy URI'),
-                        ),
-                        FilledButton.tonal(
-                          onPressed: _stopDirectHost,
-                          child: const Text('Stop Hotspot'),
-                        ),
-                      ],
-                    ),
-                  ],
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
         ],
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
+            padding: const EdgeInsets.all(18),
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Universal fallback (any OS)',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+                ExcludeSemantics(
+                  child: Icon(
+                    Icons.lightbulb_outline_rounded,
+                    color: scheme.primary,
                   ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  'When no Wi-Fi router is available between incompatible OSes '
-                  '(for example iPhone ↔ Windows), enable Personal Hotspot on '
-                  'one device and connect the other to it. No mobile data is '
-                  'used for local transfers.',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Personal Hotspot works everywhere',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'No Wi-Fi router nearby? Turn on Personal Hotspot on '
+                        'one device and join it from the other. Transfers stay '
+                        '100% local and use zero mobile data.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ActiveHotspotView extends StatelessWidget {
+  const _ActiveHotspotView({
+    required this.session,
+    required this.qr,
+    required this.showWifiQr,
+    required this.onToggleQrKind,
+    required this.onStopHost,
+  });
+
+  final DirectLinkHostSession session;
+  final PairingQrInfo qr;
+  final bool showWifiQr;
+  final VoidCallback onToggleQrKind;
+  final VoidCallback onStopHost;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return Column(
+      children: [
+        Center(
+          child: QrMatrixView(
+            size: showWifiQr && qr.wifiQrSize != null
+                ? qr.wifiQrSize!
+                : qr.qrSize,
+            modules: showWifiQr && qr.wifiQrModules != null
+                ? qr.wifiQrModules!
+                : qr.qrModules,
+          ),
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainer,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            'SSID: ${session.ssid}\n'
+            'Password: ${session.psk}\n'
+            'Gateway: ${session.gateway}',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              height: 1.45,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
+          children: [
+            if (qr.wifiQrModules != null)
+              OutlinedButton(
+                onPressed: onToggleQrKind,
+                child: Text(
+                  showWifiQr ? 'Show Near Share QR' : 'Show Wi-Fi Join QR',
+                ),
+              ),
+            OutlinedButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: qr.uri));
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Hotspot pairing URI copied')),
+                  );
+                }
+              },
+              icon: const Icon(Icons.copy_rounded, size: 18),
+              label: const Text('Copy URI'),
+            ),
+            FilledButton.tonal(
+              onPressed: onStopHost,
+              child: const Text('Stop Hotspot'),
+            ),
+          ],
         ),
       ],
     );
