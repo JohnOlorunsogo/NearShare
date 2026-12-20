@@ -1,0 +1,6 @@
+# Copy to app/android/key.properties (git-ignored) before running
+# `flutter build appbundle --release` for Google Play production upload.
+storePassword=YOUR_KEYSTORE_PASSWORD
+keyPassword=YOUR_KEY_PASSWORD
+keyAlias=nearshare-upload
+storeFile=/absolute/path/to/nearshare-upload-keystore.jks

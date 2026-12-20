@@ -1,12 +1,16 @@
 package dev.nearshare.near_share
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Parcelable
 import android.provider.OpenableColumns
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -17,22 +21,61 @@ class MainActivity : FlutterActivity() {
     private var initialSharedFds: List<Map<String, Any>>? = null
     private var directLinkController: DirectLinkController? = null
     private var proximityController: ProximityController? = null
+    private var pendingPermAction: ((Boolean) -> Unit)? = null
+
+    companion object {
+        private const val REQ_NEARBY_PERMS = 5218
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        directLinkController = DirectLinkController(applicationContext)
+        val directCtrl = DirectLinkController(applicationContext)
+        directLinkController = directCtrl
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "dev.nearshare.app/direct_link",
-        ).setMethodCallHandler(directLinkController)
+        ).setMethodCallHandler { call, result ->
+            if (call.method == "startLocalHotspot" || call.method == "startWifiDirectGroup") {
+                ensureRuntimePermissions(wifiDirectPermissions()) { granted ->
+                    if (granted) {
+                        directCtrl.onMethodCall(call, result)
+                    } else {
+                        result.error(
+                            "PERMISSION_DENIED",
+                            "Nearby Wi-Fi permission is required to host a direct link.",
+                            null,
+                        )
+                    }
+                }
+            } else {
+                directCtrl.onMethodCall(call, result)
+            }
+        }
 
         val proximityChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "dev.nearshare.app/proximity",
         )
-        proximityController = ProximityController(this, proximityChannel)
-        proximityChannel.setMethodCallHandler(proximityController)
+        val proxCtrl = ProximityController(this, proximityChannel)
+        proximityController = proxCtrl
+        proximityChannel.setMethodCallHandler { call, result ->
+            if (call.method == "startBleProximity") {
+                ensureRuntimePermissions(blePermissions()) { granted ->
+                    if (granted) {
+                        proxCtrl.onMethodCall(call, result)
+                    } else {
+                        result.error(
+                            "PERMISSION_DENIED",
+                            "Bluetooth Nearby Devices permission is required for BLE discovery.",
+                            null,
+                        )
+                    }
+                }
+            } else {
+                proxCtrl.onMethodCall(call, result)
+            }
+        }
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -178,6 +221,56 @@ class MainActivity : FlutterActivity() {
             intent.getParcelableArrayListExtra(key, clazz)
         } else {
             intent.getParcelableArrayListExtra(key)
+        }
+    }
+
+    private fun wifiDirectPermissions(): List<String> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            listOf(Manifest.permission.NEARBY_WIFI_DEVICES)
+        } else {
+            listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
+
+    private fun blePermissions(): List<String> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            listOf(
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.BLUETOOTH_ADVERTISE,
+                Manifest.permission.BLUETOOTH_CONNECT,
+            )
+        } else {
+            listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
+
+    private fun ensureRuntimePermissions(
+        permissions: List<String>,
+        onOutcome: (Boolean) -> Unit,
+    ) {
+        val missing = permissions.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            onOutcome(true)
+            return
+        }
+        pendingPermAction = onOutcome
+        ActivityCompat.requestPermissions(this, missing.toTypedArray(), REQ_NEARBY_PERMS)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_NEARBY_PERMS) {
+            val callback = pendingPermAction
+            pendingPermAction = null
+            val allGranted = grantResults.isNotEmpty() &&
+                grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            callback?.invoke(allGranted)
         }
     }
 

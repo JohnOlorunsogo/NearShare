@@ -92,7 +92,9 @@ class ProximityController(
             "startBleProximity" -> {
                 call.argument<String>("serviceUuid")?.let { serviceUuid = UUID.fromString(it) }
                 call.argument<String>("charUuid")?.let { charUuid = UUID.fromString(it) }
-                call.argument<Int>("rssiThresholdDbm")?.let { rssiThresholdDbm = it }
+                val rssiArg =
+                    call.argument<Int>("rssiThreshold") ?: call.argument<Int>("rssiThresholdDbm")
+                rssiArg?.let { rssiThresholdDbm = it }
                 val timeoutSecs = call.argument<Int>("timeoutSecs") ?: 30
                 call.argument<ByteArray>("cbor")?.let {
                     currentBootstrap = it
@@ -203,7 +205,7 @@ class ProximityController(
             // Power guardrail: stop active BLE radio scan/advertise after timeoutSecs (default 30s).
             val stopTask = Runnable {
                 stopBle()
-                channel.invokeMethod("onBleStopped", null)
+                channel.invokeMethod("onBleScanStopped", null)
             }
             scanStopRunnable = stopTask
             mainHandler.postDelayed(stopTask, timeoutSecs * 1000L)
