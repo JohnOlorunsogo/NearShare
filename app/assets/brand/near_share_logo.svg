@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="indigoArc" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366F1"/>
+      <stop offset="55%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#312E81"/>
+    </linearGradient>
+    <linearGradient id="cyanEmeraldArc" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#06B6D4"/>
+      <stop offset="55%" stop-color="#0891B2"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="prismBeam" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="50%" stop-color="#06B6D4"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="#FFFFFF"/>
+  <circle cx="512" cy="512" r="416" fill="none" stroke="#EEF2FF" stroke-width="6"/>
+  <circle cx="512" cy="512" r="328" fill="none" stroke="#E0E7FF" stroke-width="4" stroke-dasharray="20 20"/>
+  <circle cx="512" cy="512" r="236" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="3"/>
+  <path d="M 272 572 A 252 252 0 0 1 572 272" fill="none" stroke="url(#indigoArc)" stroke-width="68" stroke-linecap="round"/>
+  <circle cx="272" cy="572" r="48" fill="#4F46E5"/>
+  <circle cx="272" cy="572" r="20" fill="#FFFFFF"/>
+  <path d="M 752 452 A 252 252 0 0 1 452 752" fill="none" stroke="url(#cyanEmeraldArc)" stroke-width="68" stroke-linecap="round"/>
+  <circle cx="752" cy="452" r="48" fill="#0891B2"/>
+  <circle cx="752" cy="452" r="20" fill="#FFFFFF"/>
+  <path d="M 406 618 L 618 406" stroke="url(#prismBeam)" stroke-width="44" stroke-linecap="round"/>
+  <polygon points="674,350 578,370 654,446" fill="#10B981"/>
+  <polygon points="350,674 446,654 370,578" fill="#4F46E5"/>
+  <g transform="translate(512 512) rotate(45)">
+    <rect x="-56" y="-56" width="112" height="112" rx="28" fill="#0F172A"/>
+    <rect x="-30" y="-30" width="60" height="60" rx="16" fill="url(#prismBeam)"/>
+    <circle cx="0" cy="0" r="12" fill="#FFFFFF"/>
+  </g>
+</svg>
