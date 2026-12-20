@@ -261,6 +261,13 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
       ):
         final next = Map<String, ActiveTransfer>.from(state.activeTransfers);
         final prev = next[transferId];
+        final updatedSamples = <double>[
+          ...?prev?.speedSamples,
+          speedBps.toDouble(),
+        ];
+        final cappedSamples = updatedSamples.length > 24
+            ? updatedSamples.sublist(updatedSamples.length - 24)
+            : updatedSamples;
         next[transferId] =
             (prev ??
                     ActiveTransfer(
@@ -279,6 +286,7 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
                   filesDone: filesDone,
                   totalFiles: totalFiles,
                   speedBps: speedBps,
+                  speedSamples: cappedSamples,
                   status: 'in_progress',
                 );
         state = state.copyWith(activeTransfers: next);
@@ -422,3 +430,20 @@ final pendingShareItemsProvider =
     NotifierProvider<PendingShareNotifier, List<SharedFdItem>>(
       PendingShareNotifier.new,
     );
+
+/// Locally staged file paths chosen by the user for rapid multi-peer beaming.
+class StagedFilesNotifier extends Notifier<List<String>> {
+  @override
+  List<String> build() => const [];
+
+  /// Replaces the currently staged file paths.
+  void setPaths(List<String> paths) => state = List.unmodifiable(paths);
+
+  /// Clears all staged file paths.
+  void clear() => state = const [];
+}
+
+/// Provides locally staged file paths on the Nearby workspace.
+final stagedFilesProvider = NotifierProvider<StagedFilesNotifier, List<String>>(
+  StagedFilesNotifier.new,
+);

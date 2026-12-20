@@ -179,6 +179,7 @@ class ActiveTransfer {
     required this.totalFiles,
     required this.speedBps,
     required this.status,
+    this.speedSamples = const [],
     this.error,
   });
 
@@ -190,6 +191,7 @@ class ActiveTransfer {
   final int totalFiles;
   final int speedBps;
   final String status;
+  final List<double> speedSamples;
   final String? error;
 
   double get fraction =>
@@ -208,6 +210,7 @@ class ActiveTransfer {
     int? totalFiles,
     int? speedBps,
     String? status,
+    List<double>? speedSamples,
     String? error,
   }) {
     return ActiveTransfer(
@@ -219,6 +222,7 @@ class ActiveTransfer {
       totalFiles: totalFiles ?? this.totalFiles,
       speedBps: speedBps ?? this.speedBps,
       status: status ?? this.status,
+      speedSamples: speedSamples ?? this.speedSamples,
       error: error ?? this.error,
     );
   }

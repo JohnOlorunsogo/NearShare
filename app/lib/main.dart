@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'app/router.dart';
 import 'app/theme.dart';
@@ -9,6 +10,7 @@ import 'src/rust/frb_generated.dart';
 
 /// Bootstraps logging, Rust FFI bindings, and the Flutter widget tree.
 Future<void> main() async {
+  LucideIcons.forceCompileTimeTreeShaking();
   WidgetsFlutterBinding.ensureInitialized();
   Logger.root.level = Level.INFO;
   Logger.root.onRecord.listen((record) {
