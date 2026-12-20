@@ -43,3 +43,10 @@ app/rust_builder/cargokit/build_tool/.dart_tool/
 *.db-wal
 *.nspart
 tmp/
+
+# Release signing credentials (never commit)
+**/key.properties
+**/*.jks
+**/*.keystore
+*.p12
+*.mobileprovision
