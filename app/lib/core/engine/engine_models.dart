@@ -419,11 +419,54 @@ class SharedFdItem {
     required this.fd,
     required this.name,
     required this.size,
+    this.relPath,
   });
 
   final int fd;
   final String name;
   final int size;
+
+  /// Path inside a sent folder, starting with the folder's own name.
+  final String? relPath;
+}
+
+/// A file or folder chosen on this device, waiting to be sent.
+///
+/// Two of these are equal if they are the same file.
+@immutable
+class StagedFile {
+  const StagedFile({
+    required this.location,
+    required this.name,
+    this.size,
+    this.isFolder = false,
+  });
+
+  /// A file or folder at a normal filesystem [path].
+  StagedFile.path(String path, {bool isFolder = false})
+    : this(
+        location: path,
+        name: path
+            .split(RegExp(r'[/\\]'))
+            .lastWhere((s) => s.isNotEmpty, orElse: () => path),
+        isFolder: isFolder,
+      );
+
+  /// A filesystem path, or on Android a `content://` address.
+  final String location;
+  final String name;
+  final int? size;
+  final bool isFolder;
+
+  /// Whether only Android itself can open this, rather than the engine.
+  bool get isContentUri => location.startsWith('content://');
+
+  @override
+  bool operator ==(Object other) =>
+      other is StagedFile && other.location == location;
+
+  @override
+  int get hashCode => location.hashCode;
 }
 
 /// Format a byte count into a concise human-readable string (e.g., `12.4 MB`).

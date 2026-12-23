@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Type styles. The platform's own sans is used throughout; hierarchy comes
 /// from size and weight. Monospace is reserved for things people compare or

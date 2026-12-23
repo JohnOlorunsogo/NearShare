@@ -310,10 +310,19 @@ class FdItemDto {
   final String name;
   final BigInt size;
 
-  const FdItemDto({required this.fd, required this.name, required this.size});
+  /// Path inside a shared folder, starting with the folder's own name.
+  final String? relPath;
+
+  const FdItemDto({
+    required this.fd,
+    required this.name,
+    required this.size,
+    this.relPath,
+  });
 
   @override
-  int get hashCode => fd.hashCode ^ name.hashCode ^ size.hashCode;
+  int get hashCode =>
+      fd.hashCode ^ name.hashCode ^ size.hashCode ^ relPath.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -322,7 +331,8 @@ class FdItemDto {
           runtimeType == other.runtimeType &&
           fd == other.fd &&
           name == other.name &&
-          size == other.size;
+          size == other.size &&
+          relPath == other.relPath;
 }
 
 /// File metadata DTO for offers.

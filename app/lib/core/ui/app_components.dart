@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../engine/engine_models.dart' show formatBytes;
 import 'app_colors.dart';
@@ -543,6 +543,10 @@ String describeError(Object error) {
   if (has('public key mismatch')) {
     return "This device's identity doesn't match the one you paired with. "
         'Pair again to continue.';
+  }
+  if (has('open_failed')) {
+    return "A file couldn't be opened. It may have been moved or deleted. "
+        'Remove it and add it again.';
   }
   if (has('peer not found')) return 'That device is no longer nearby.';
   if (has('storage')) return 'The receiving device is out of space.';

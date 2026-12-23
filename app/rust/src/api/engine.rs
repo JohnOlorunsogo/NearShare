@@ -228,6 +228,8 @@ pub struct FdItemDto {
     pub fd: i32,
     pub name: String,
     pub size: u64,
+    /// Path inside a shared folder, starting with the folder's own name.
+    pub rel_path: Option<String>,
 }
 
 /// High-level events pushed from Rust to Dart via `StreamSink` (flat DTO; no Freezed codegen needed).
@@ -597,6 +599,7 @@ pub async fn send_fds(peer_id: String, fds: Vec<FdItemDto>) -> Result<String> {
                 fd: f.fd,
                 name: f.name,
                 size: f.size,
+                rel_path: f.rel_path,
             })
             .collect();
         let tid = engine.send_sources(DeviceId(peer_id), sources).await?;

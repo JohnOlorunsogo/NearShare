@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/engine/engine_models.dart';
@@ -31,10 +32,26 @@ class PromptHost extends ConsumerStatefulWidget {
   ConsumerState<PromptHost> createState() => _PromptHostState();
 }
 
-class _PromptHostState extends ConsumerState<PromptHost> {
+class _PromptHostState extends ConsumerState<PromptHost>
+    with WidgetsBindingObserver {
   String? _openId;
   String _openPeer = '';
   BuildContext? _openContext;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _sync();
 
   @override
   Widget build(BuildContext context) {
@@ -58,10 +75,21 @@ class _PromptHostState extends ConsumerState<PromptHost> {
     if (!stillWaiting) {
       final promptContext = _openContext;
       _close();
+      // A notification button can answer an offer while its sheet is open.
+      if (ref.read(engineUiProvider.notifier).wasAnsweredHere(open)) {
+        if (state.activeTransfers.containsKey(open)) widget.onAccepted();
+        return;
+      }
       if (promptContext != null && promptContext.mounted) {
         showNotice(promptContext, '$_openPeer cancelled');
       }
     }
+  }
+
+  /// A closing prompt can build again after the next one has opened, and must
+  /// not take its place. That one would then stay open once answered.
+  void _noteOpen(String id, BuildContext promptContext) {
+    if (id == _openId) _openContext = promptContext;
   }
 
   /// Removes exactly the prompt's own route, even if something is on top.
@@ -79,6 +107,9 @@ class _PromptHostState extends ConsumerState<PromptHost> {
   }
 
   Future<void> _showNext(EngineUiState state) async {
+    // Nothing is built in the background, so a prompt opened now could not be
+    // closed again if a notification button answers it first.
+    if (!SchedulerBinding.instance.framesEnabled) return;
     final navigator = widget.navigatorKey.currentContext;
     if (navigator == null) return;
     final sas = state.pendingSas;
@@ -104,7 +135,7 @@ class _PromptHostState extends ConsumerState<PromptHost> {
       context: context,
       barrierDismissible: false,
       builder: (promptContext) {
-        _openContext = promptContext;
+        _noteOpen(prompt.sessionId, promptContext);
         return SasVerificationDialog(
           prompt: prompt,
           onDecision: ({required matches, required trust}) {
@@ -125,7 +156,7 @@ class _PromptHostState extends ConsumerState<PromptHost> {
       enableDrag: false,
       isScrollControlled: true,
       builder: (promptContext) {
-        _openContext = promptContext;
+        _noteOpen(offer.transferId, promptContext);
         return IncomingOfferSheet(
           offer: offer,
           onRespond: ({required accept}) {

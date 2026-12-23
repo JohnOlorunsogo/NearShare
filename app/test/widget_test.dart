@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +8,7 @@ import 'package:lottie/lottie.dart';
 import 'package:near_share/core/engine/engine_models.dart';
 import 'package:near_share/core/engine/engine_providers.dart';
 import 'package:near_share/core/engine/fake_engine_repository.dart';
+import 'package:near_share/core/platform/alert_shim.dart';
 import 'package:near_share/core/platform/direct_link_shim.dart';
 import 'package:near_share/core/platform/proximity_shim.dart';
 import 'package:near_share/core/ui/app_components.dart';
@@ -119,12 +120,14 @@ void main() {
     ProximityShim? proximity,
     ThemeMode theme = ThemeMode.light,
     FutureOr<EngineStartInfo> Function(Ref ref)? bootstrap,
+    _FakeAlerts? alerts,
   }) {
     return ProviderScope(
       key: UniqueKey(),
       retry: (_, _) => null,
       overrides: [
         engineRepositoryProvider.overrideWithValue(fake),
+        alertShimProvider.overrideWithValue(alerts ?? _FakeAlerts()),
         if (directLink != null)
           directLinkShimProvider.overrideWithValue(directLink),
         if (proximity != null)
@@ -325,15 +328,184 @@ void main() {
     });
   });
 
+  group('Alerts', () {
+    void leaveApp(WidgetTester tester) {
+      for (final s in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(s);
+      }
+      addTearDown(
+        () => tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        ),
+      );
+    }
+
+    testWidgets('on screen, prompts and endings only make a sound', (
+      tester,
+    ) async {
+      final fake = FakeEngineRepository();
+      final alerts = _FakeAlerts();
+      await start(tester, app(fake, alerts: alerts), size: phone);
+      fake.emit(_offer('t1', 'Pixel'));
+      await tester.pumpAndSettle();
+      expect(alerts.log, ['play incoming']);
+
+      await tapText(tester, 'Accept');
+      fake.emit(
+        const TransferFinishedEvent(transferId: 't1', status: 'completed'),
+      );
+      await tester.pumpAndSettle();
+      expect(alerts.log, [
+        'play incoming',
+        'progress Receiving from Pixel null',
+        'play complete',
+        'hide progress',
+      ]);
+    });
+
+    testWidgets('in the background, files are accepted from a notification', (
+      tester,
+    ) async {
+      final fake = FakeEngineRepository();
+      final alerts = _FakeAlerts();
+      await start(tester, app(fake, alerts: alerts), size: phone);
+      leaveApp(tester);
+      fake.emit(_offer('t1', 'Pixel'));
+      await tester.pump();
+      expect(alerts.log, ['show t1 Pixel wants to send you files']);
+      alerts.log.clear();
+
+      alerts.onAction!(AlertAction.accept, 't1');
+      await tester.pump();
+      expect(fake.offerResponses, {'t1': true});
+      expect(alerts.log, contains('dismiss t1'));
+      fake.emit(_progress('t1'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(alerts.log.last, 'progress Receiving from Pixel 50');
+
+      fake.emit(
+        const TransferFinishedEvent(transferId: 't1', status: 'cancelled'),
+      );
+      await tester.pump();
+      expect(alerts.log, contains('hide progress'));
+      expect(alerts.log, contains('show t1 Transfer with Pixel was cancelled'));
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.text('Pixel cancelled'), findsNothing);
+      expect(find.text('Accept'), findsNothing);
+    });
+
+    testWidgets('staying visible is a choice, also from its notification', (
+      tester,
+    ) async {
+      final fake = FakeEngineRepository();
+      final alerts = _FakeAlerts();
+      await start(tester, app(fake, alerts: alerts), size: phone);
+      expect(alerts.visibleAs, isNull);
+
+      await tapText(tester, 'Settings');
+      await tapText(tester, 'Stay visible in the background');
+      expect(alerts.visibleAs, 'MacBook Test');
+
+      alerts.onAction!(AlertAction.stopVisible, '');
+      await tester.pumpAndSettle();
+      expect(alerts.visibleAs, isNull);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('stay_visible'), isFalse);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('each of several waiting offers takes one answer', (
+      tester,
+    ) async {
+      final fake = FakeEngineRepository();
+      await start(tester, app(fake), size: phone);
+      for (final id in ['t1', 't2', 't3']) {
+        fake.emit(_offer(id, 'Pixel $id'));
+      }
+      await tester.pumpAndSettle();
+      for (final id in ['t1', 't2', 't3']) {
+        expect(find.textContaining('Pixel $id'), findsOneWidget);
+        await tester.tap(find.text('Decline').last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        // The next sheet is open while this one still slides away. Anything
+        // may make the leaving one build again.
+        tester.element(find.textContaining('Pixel $id')).visitAncestorElements((
+          e,
+        ) {
+          e.markNeedsBuild();
+          return e.widget is! BottomSheet;
+        });
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Pixel $id'), findsNothing);
+      }
+    });
+
+    testWidgets('an unanswered prompt moves between app and notification', (
+      tester,
+    ) async {
+      final fake = FakeEngineRepository();
+      final alerts = _FakeAlerts();
+      await start(tester, app(fake, alerts: alerts), size: phone);
+      fake.emit(_sas('s1', 'Pixel'));
+      await tester.pumpAndSettle();
+      alerts.log.clear();
+      leaveApp(tester);
+      // It already made its sound once.
+      expect(alerts.log, ['show s1 Check the code with Pixel (silent)']);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      expect(alerts.log.last, 'dismiss s1');
+      await tester.pumpAndSettle();
+    });
+  });
+
   group('Sending', () {
+    testWidgets('a picked folder keeps its structure', (tester) async {
+      const share = MethodChannel('dev.nearshare.app/share');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        share,
+        (call) async => call.method != 'openFiles'
+            ? null
+            : [
+                {
+                  'fd': 7,
+                  'name': 'a.jpg',
+                  'size': 10,
+                  'relPath': 'Trip/day 1/a.jpg',
+                },
+              ],
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(share, null));
+      final fake = FakeEngineRepository(initialPeers: const [_pixel]);
+      await start(tester, app(fake), size: phone);
+      container(tester).read(stagedFilesProvider.notifier).add([
+        const StagedFile(
+          location: 'content://docs/tree/primary%3ATrip',
+          name: 'Trip',
+          isFolder: true,
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('Trip'), findsOneWidget);
+      await tapText(tester, 'Send');
+      expect(fake.sentFds.single.relPath, 'Trip/day 1/a.jpg');
+    });
+
     testWidgets('staged files go to the chosen device', (tester) async {
       final fake = FakeEngineRepository(initialPeers: const [_pixel]);
       await start(tester, app(fake), size: phone);
       expect(find.byType(WaveField), findsOneWidget);
 
-      container(tester)
-          .read(stagedFilesProvider.notifier)
-          .addPaths(['/tmp/a.png', '/tmp/a.png', '/tmp/b.zip']);
+      container(tester).read(stagedFilesProvider.notifier).add([
+        for (final path in ['/tmp/a.png', '/tmp/a.png', '/tmp/b.zip'])
+          StagedFile.path(path),
+      ]);
       await tester.pumpAndSettle();
       expect(find.text('2 items ready'), findsOneWidget);
 
@@ -341,6 +513,81 @@ void main() {
       expect(find.text('Sending to Pixel 9 Pro'), findsOneWidget);
       // Progress that beat the reply to `sendFiles` is kept.
       expect(find.text('50%'), findsOneWidget);
+    });
+
+    testWidgets('big picked files are opened in place, one tap at a time', (
+      tester,
+    ) async {
+      const share = MethodChannel('dev.nearshare.app/share');
+      final opening = Completer<List<Map<String, Object>>>();
+      final opened = <Object?>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(share, (
+        call,
+      ) async {
+        if (call.method != 'openFiles') return null;
+        opened.add((call.arguments as Map)['locations']);
+        return opening.future;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          share,
+          null,
+        ),
+      );
+      final fake = FakeEngineRepository(initialPeers: const [_pixel]);
+      await start(tester, app(fake), size: phone);
+      container(tester).read(stagedFilesProvider.notifier).add([
+        const StagedFile(
+          location: 'content://media/42',
+          name: 'film.mkv',
+          size: 5 << 30,
+        ),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('film.mkv'), findsOneWidget);
+
+      final send = find.widgetWithText(FilledButton, 'Send');
+      await tester.ensureVisible(send);
+      await tester.tap(send);
+      await tester.pump();
+      expect(find.text('Getting files ready to send…'), findsOneWidget);
+      expect(tester.widget<FilledButton>(send).onPressed, isNull);
+      await tester.tap(send, warnIfMissed: false);
+      await tester.pump();
+      expect(opened, [
+        ['content://media/42'],
+      ]);
+
+      opening.complete([
+        {'fd': 7, 'name': 'film.mkv', 'size': 5 << 30},
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('Sending to Pixel 9 Pro'), findsOneWidget);
+      expect(container(tester).read(fileWorkProvider), FileWork.none);
+    });
+
+    testWidgets('adding files shows progress and ignores more taps', (
+      tester,
+    ) async {
+      final fake = FakeEngineRepository(initialPeers: const [_pixel]);
+      await start(tester, app(fake), size: phone);
+      final work = container(tester).read(fileWorkProvider.notifier);
+      final picking = Completer<void>();
+      final first = work.run(FileWork.adding, () => picking.future);
+      await tester.pump();
+      expect(find.text('Adding files…'), findsOneWidget);
+      final add = find.widgetWithText(FilledButton, 'Add files');
+      expect(tester.widget<FilledButton>(add).onPressed, isNull);
+
+      var ranAgain = false;
+      await work.run(FileWork.adding, () async => ranAgain = true);
+      expect(ranAgain, isFalse);
+
+      picking.complete();
+      await first;
+      await tester.pumpAndSettle();
+      expect(find.text('Adding files…'), findsNothing);
+      expect(tester.widget<FilledButton>(add).onPressed, isNotNull);
     });
 
     testWidgets('a transfer that finishes early is not left running', (
@@ -794,4 +1041,45 @@ class _FakeSettings extends AppSettingsNotifier {
     downloadDir: '/tmp/NearShare',
     themeMode: theme,
   );
+}
+
+/// Records alerts instead of involving the system.
+class _FakeAlerts extends AlertShim {
+  final log = <String>[];
+  AlertActionHandler? onAction;
+  String? visibleAs;
+
+  @override
+  Future<void> setStayVisible(String? name) async => visibleAs = name;
+
+  @override
+  Future<void> start(AlertActionHandler onAction) async =>
+      this.onAction = onAction;
+
+  @override
+  Future<void> show({
+    required String id,
+    required String title,
+    required String body,
+    required AlertSound sound,
+    bool silent = false,
+    bool isOffer = false,
+  }) async => log.add('show $id $title${silent ? ' (silent)' : ''}');
+
+  @override
+  Future<void> dismiss(String id) async => log.add('dismiss $id');
+
+  @override
+  Future<void> showProgress({
+    required String title,
+    required String body,
+    required int? percent,
+    String? cancelId,
+  }) async => log.add('progress $title $percent');
+
+  @override
+  void hideProgress() => log.add('hide progress');
+
+  @override
+  Future<void> play(AlertSound sound) async => log.add('play ${sound.name}');
 }

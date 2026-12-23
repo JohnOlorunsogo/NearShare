@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 
 import '../engine/engine_models.dart';
@@ -29,6 +30,29 @@ class ShareIntentShim {
       }
       return null;
     });
+  }
+
+  /// The name of a picked `content://` folder, if its provider tells.
+  Future<String?> folderName(String location) =>
+      _channel.invokeMethod<String>('folderName', {'location': location});
+
+  /// Opens picked `content://` files, every file in picked `content://`
+  /// folders, and plain paths among them, for sending.
+  /// Throws if any of them can no longer be read.
+  Future<List<SharedFdItem>> openFiles(List<String> locations) async {
+    final raw = await _channel.invokeListMethod<Map<Object?, Object?>>(
+      'openFiles',
+      {'locations': locations},
+    );
+    return [
+      for (final map in raw ?? const <Map<Object?, Object?>>[])
+        SharedFdItem(
+          fd: map['fd']! as int,
+          name: map['name']! as String,
+          size: (map['size']! as num).toInt(),
+          relPath: map['relPath'] as String?,
+        ),
+    ];
   }
 
   /// Closes descriptors for items the user decided not to send.
@@ -70,3 +94,7 @@ class ShareIntentShim {
     }
   }
 }
+
+final shareIntentShimProvider = Provider<ShareIntentShim>(
+  (ref) => ShareIntentShim(),
+);

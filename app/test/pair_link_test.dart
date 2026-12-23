@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +9,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:near_share/core/engine/engine_models.dart';
 import 'package:near_share/core/engine/engine_providers.dart';
 import 'package:near_share/core/engine/fake_engine_repository.dart';
+import 'package:near_share/core/platform/alert_shim.dart';
 import 'package:near_share/core/platform/direct_link_shim.dart';
 import 'package:near_share/core/platform/system_shim.dart';
 import 'package:near_share/features/pairing/presentation/scan_screen.dart';
@@ -45,6 +46,7 @@ void main() {
         retry: (_, _) => null,
         overrides: [
           engineRepositoryProvider.overrideWithValue(repo),
+          alertShimProvider.overrideWithValue(_QuietAlerts()),
           systemShimProvider.overrideWithValue(system),
           canScanProvider.overrideWithValue(canScan),
           directLinkShimProvider.overrideWithValue(_DirectLink(joinsWifi)),
@@ -420,4 +422,12 @@ class _Camera extends MobileScannerPlatform {
 
   @override
   Future<void> dispose() async {}
+}
+
+class _QuietAlerts extends AlertShim {
+  @override
+  Future<void> start(AlertActionHandler onAction) async {}
+
+  @override
+  Future<void> play(AlertSound sound) async {}
 }

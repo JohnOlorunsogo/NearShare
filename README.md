@@ -56,7 +56,7 @@ You need:
 
 - [Flutter](https://docs.flutter.dev/get-started/install) with Dart 3.13.7 or later
 - [Rust](https://rustup.rs) (stable, 2024 edition)
-- The usual tools for your target: Android Studio, Xcode, Visual Studio, or the Linux desktop packages
+- The usual tools for your target: Android Studio, Xcode, Visual Studio, or the Linux desktop packages and GStreamer (`libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev`) for sounds
 
 Then, with a device connected or a desktop target enabled:
 

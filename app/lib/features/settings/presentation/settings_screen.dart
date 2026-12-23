@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -64,6 +65,22 @@ class SettingsScreen extends ConsumerWidget {
                 ],
               ),
               const SizedBox(height: 26),
+              const SectionTitle('Alerts'),
+              Panel(
+                padding: EdgeInsets.zero,
+                child: SwitchListTile(
+                  contentPadding: const EdgeInsets.fromLTRB(20, 8, 16, 8),
+                  value: s.sounds,
+                  onChanged: notifier.setSounds,
+                  title: Text('Sounds', style: text.titleSmall),
+                  subtitle: Text(
+                    'Play a sound when someone wants to send you files and '
+                    'when a transfer ends.',
+                    style: text.bodySmall,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 26),
               const SectionTitle('Receiving'),
               Panel(
                 padding: EdgeInsets.zero,
@@ -83,6 +100,24 @@ class SettingsScreen extends ConsumerWidget {
                         style: text.bodySmall,
                       ),
                     ),
+                    if (defaultTargetPlatform == TargetPlatform.android) ...[
+                      const Divider(indent: 20, endIndent: 20),
+                      SwitchListTile(
+                        contentPadding: const EdgeInsets.fromLTRB(20, 8, 16, 8),
+                        value: s.stayVisible,
+                        onChanged: notifier.setStayVisible,
+                        title: Text(
+                          'Stay visible in the background',
+                          style: text.titleSmall,
+                        ),
+                        subtitle: Text(
+                          'Others can send you files while you use other apps. '
+                          'Shows a permanent notification and uses more '
+                          'battery.',
+                          style: text.bodySmall,
+                        ),
+                      ),
+                    ],
                     const Divider(indent: 20, endIndent: 20),
                     _CopyRow(
                       icon: const ThemedSvg(AppAssets.fileFolder, width: 28),

@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 import 'package:path_provider/path_provider.dart';
@@ -33,6 +33,8 @@ class AppSettings {
     required this.autoAcceptTrusted,
     required this.downloadDir,
     this.themeMode = ThemeMode.system,
+    this.sounds = true,
+    this.stayVisible = false,
   });
 
   /// Human-readable device name broadcast on the local network.
@@ -47,18 +49,29 @@ class AppSettings {
   /// Preferred light, dark, or system appearance mode.
   final ThemeMode themeMode;
 
+  /// Whether alerts make a sound.
+  final bool sounds;
+
+  /// Whether the app keeps running in the background so that others can find
+  /// it. Android only.
+  final bool stayVisible;
+
   /// Returns a copy with selectively updated fields.
   AppSettings copyWith({
     String? deviceName,
     bool? autoAcceptTrusted,
     String? downloadDir,
     ThemeMode? themeMode,
+    bool? sounds,
+    bool? stayVisible,
   }) {
     return AppSettings(
       deviceName: deviceName ?? this.deviceName,
       autoAcceptTrusted: autoAcceptTrusted ?? this.autoAcceptTrusted,
       downloadDir: downloadDir ?? this.downloadDir,
       themeMode: themeMode ?? this.themeMode,
+      sounds: sounds ?? this.sounds,
+      stayVisible: stayVisible ?? this.stayVisible,
     );
   }
 }
@@ -68,6 +81,8 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
   static const _nameKey = 'device_name';
   static const _autoAcceptKey = 'auto_accept_trusted';
   static const _themeModeKey = 'theme_mode';
+  static const _soundsKey = 'sounds';
+  static const _stayVisibleKey = 'stay_visible';
 
   @override
   Future<AppSettings> build() async {
@@ -79,6 +94,8 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
       autoAcceptTrusted: prefs.getBool(_autoAcceptKey) ?? false,
       downloadDir: downloads,
       themeMode: _parseThemeMode(storedTheme),
+      sounds: prefs.getBool(_soundsKey) ?? true,
+      stayVisible: prefs.getBool(_stayVisibleKey) ?? false,
     );
   }
 
@@ -129,6 +146,26 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
     final current = state.value;
     if (current != null) {
       state = AsyncData(current.copyWith(themeMode: mode));
+    }
+  }
+
+  /// Turns alert sounds on or off.
+  Future<void> setSounds(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_soundsKey, enabled);
+    final current = state.value;
+    if (current != null) {
+      state = AsyncData(current.copyWith(sounds: enabled));
+    }
+  }
+
+  /// Turns staying visible in the background on or off.
+  Future<void> setStayVisible(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_stayVisibleKey, enabled);
+    final current = state.value;
+    if (current != null) {
+      state = AsyncData(current.copyWith(stayVisible: enabled));
     }
   }
 
@@ -266,6 +303,16 @@ class EngineUiState {
 class EngineUiNotifier extends Notifier<EngineUiState> {
   /// Finish events that arrived before `send…` returned the transfer's ID.
   final Map<String, TransferFinishedEvent> _earlyFinishes = {};
+
+  final Set<String> _answeredHere = {};
+  final Set<String> _cancelledHere = {};
+
+  /// Whether the user answered this offer, so the other device did not
+  /// withdraw it.
+  bool wasAnsweredHere(String id) => _answeredHere.contains(id);
+
+  /// Whether this device, rather than the other one, cancelled a transfer.
+  bool wasCancelledHere(String id) => _cancelledHere.contains(id);
 
   @override
   EngineUiState build() {
@@ -445,6 +492,21 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
     return tid;
   }
 
+  /// Sends files the user picked. They stay staged for other peers.
+  Future<String> sendStaged(Peer peer, List<StagedFile> files) async {
+    final locations = [for (final f in files) f.location];
+    if (!files.any((f) => f.isContentUri)) return sendFiles(peer, locations);
+    final shim = ref.read(shareIntentShimProvider);
+    final fds = await shim.openFiles(locations);
+    try {
+      return await sendFds(peer, fds);
+    } catch (_) {
+      // The engine only takes over the descriptors once a transfer starts.
+      await shim.closeFds(fds);
+      rethrow;
+    }
+  }
+
   Future<String> sendFiles(Peer peer, List<String> paths) async {
     final tid = await ref
         .read(engineRepositoryProvider)
@@ -482,6 +544,7 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
         .where((o) => o.transferId == transferId)
         .firstOrNull;
     if (offer == null) return;
+    _answeredHere.add(transferId);
     state = state.copyWith(
       offerQueue: [
         for (final o in state.offerQueue)
@@ -514,6 +577,7 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
   }
 
   Future<void> cancelTransfer(String transferId) async {
+    _cancelledHere.add(transferId);
     try {
       await ref.read(engineRepositoryProvider).cancelTransfer(transferId);
     } catch (e) {
@@ -557,7 +621,7 @@ final knownDevicesProvider = FutureProvider<List<KnownDevice>>((ref) async {
 
 /// Pending files shared into Near Share from another app's Share Sheet.
 class PendingShareNotifier extends Notifier<List<SharedFdItem>> {
-  final _shim = ShareIntentShim();
+  late final ShareIntentShim _shim = ref.read(shareIntentShimProvider);
 
   @override
   List<SharedFdItem> build() {
@@ -592,27 +656,52 @@ final pendingShareItemsProvider =
       PendingShareNotifier.new,
     );
 
-/// Locally staged file paths chosen by the user for rapid multi-peer beaming.
-class StagedFilesNotifier extends Notifier<List<String>> {
+/// Files and folders chosen by the user, kept so they can go to several peers.
+class StagedFilesNotifier extends Notifier<List<StagedFile>> {
   @override
-  List<String> build() => const [];
+  List<StagedFile> build() => const [];
 
-  /// Replaces the currently staged file paths.
-  void setPaths(List<String> paths) => state = List.unmodifiable(paths);
+  /// Adds [files], skipping any that are already staged.
+  void add(List<StagedFile> files) =>
+      state = List.unmodifiable({...state, ...files});
 
-  /// Adds [paths], skipping any that are already staged.
-  void addPaths(List<String> paths) =>
-      state = List.unmodifiable({...state, ...paths});
+  /// Removes a single staged file.
+  void remove(StagedFile file) =>
+      state = List.unmodifiable(state.where((f) => f != file));
 
-  /// Removes a single staged path.
-  void remove(String path) =>
-      state = List.unmodifiable(state.where((p) => p != path));
-
-  /// Clears all staged file paths.
+  /// Clears all staged files.
   void clear() => state = const [];
 }
 
-/// Provides locally staged file paths on the Nearby workspace.
-final stagedFilesProvider = NotifierProvider<StagedFilesNotifier, List<String>>(
-  StagedFilesNotifier.new,
+/// Provides locally staged files on the Nearby workspace.
+final stagedFilesProvider =
+    NotifierProvider<StagedFilesNotifier, List<StagedFile>>(
+      StagedFilesNotifier.new,
+    );
+
+/// What the app is doing with the user's files before a transfer starts.
+enum FileWork { none, adding, preparing }
+
+/// Lets one file task run at a time, so taps during it cannot start another.
+class FileWorkNotifier extends Notifier<FileWork> {
+  @override
+  FileWork build() => FileWork.none;
+
+  /// Runs [task], or does nothing if another one is still running.
+  Future<void> run(FileWork work, Future<void> Function() task) async {
+    if (state != FileWork.none) return;
+    state = work;
+    try {
+      await task();
+    } finally {
+      if (ref.mounted) state = FileWork.none;
+    }
+  }
+
+  /// Moves the running task on to its next step.
+  void advance(FileWork work) => state = work;
+}
+
+final fileWorkProvider = NotifierProvider<FileWorkNotifier, FileWork>(
+  FileWorkNotifier.new,
 );

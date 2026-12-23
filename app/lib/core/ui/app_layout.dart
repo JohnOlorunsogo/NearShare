@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Responsive window width tiers based on available layout constraints.
 enum WindowSizeClass {

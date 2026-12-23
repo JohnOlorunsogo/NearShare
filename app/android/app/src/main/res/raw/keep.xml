@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only looked up by name, so the release build would strip them. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/incoming,@raw/complete,@raw/failed,@drawable/ic_notification" />

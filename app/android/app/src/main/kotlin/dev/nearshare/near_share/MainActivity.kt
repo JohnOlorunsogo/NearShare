@@ -7,15 +7,22 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.Parcelable
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.window.OnBackInvokedDispatcher
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.IOException
+import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
     private var multicastLock: WifiManager.MulticastLock? = null
@@ -30,6 +37,24 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val REQ_NEARBY_PERMS = 5218
     }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Before Flutter adds its own callback, which then goes first and
+        // handles Back within the app.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            ) { moveTaskToBack(true) }
+        }
+        super.onCreate(savedInstanceState)
+    }
+
+    /**
+     * Back on the first screen leaves the app like Home does. By default
+     * Android closes an app that was opened from a link or a share, which would
+     * end the engine and any transfer with it.
+     */
+    override fun popSystemNavigator(): Boolean = moveTaskToBack(true)
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -121,6 +146,25 @@ class MainActivity : FlutterActivity() {
                         val pending = initialSharedFds
                         initialSharedFds = null
                         result.success(pending ?: emptyList<Map<String, Any>>())
+                    }
+
+                    "folderName" -> {
+                        val tree = Uri.parse(call.argument<String>("location"))
+                        result.success(runCatching { folderName(tree) }.getOrNull())
+                    }
+
+                    "openFiles" -> {
+                        val locations = call.argument<List<String>>("locations").orEmpty()
+                        // A cloud provider may download the file first, which
+                        // must not freeze the screen.
+                        thread {
+                            val outcome = runCatching { openFiles(locations) }
+                            runOnUiThread {
+                                outcome.fold(result::success) {
+                                    result.error("OPEN_FAILED", it.message, null)
+                                }
+                            }
+                        }
                     }
 
                     "closeFds" -> {
@@ -243,6 +287,99 @@ class MainActivity : FlutterActivity() {
             )
         }
         return items
+    }
+
+    /** A file ready for the engine. [relPath] is set for files inside a folder. */
+    private class OpenedFile(
+        val pfd: ParcelFileDescriptor,
+        val name: String,
+        val relPath: String? = null,
+    )
+
+    /** Opens picked `content://` files and folders, and plain paths, for sending. */
+    private fun openFiles(locations: List<String>): List<Map<String, Any?>> {
+        val opened = mutableListOf<OpenedFile>()
+        try {
+            for (location in locations) {
+                val uri = Uri.parse(location)
+                if (uri.scheme != "content") {
+                    val file = File(location)
+                    val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                    opened.add(OpenedFile(pfd, file.name))
+                } else if (DocumentsContract.isTreeUri(uri)) {
+                    openFolder(uri, opened)
+                } else {
+                    opened.add(OpenedFile(openSeekable(uri), queryDisplayNameAndSize(uri).first))
+                }
+            }
+        } catch (e: Exception) {
+            opened.forEach { it.pfd.close() }
+            throw e
+        }
+        return opened.map {
+            val size = it.pfd.statSize
+            mapOf(
+                "fd" to it.pfd.detachFd(),
+                "name" to it.name,
+                "size" to size,
+                "relPath" to it.relPath,
+            )
+        }
+    }
+
+    /** Opens every file below the picked folder [tree]. */
+    private fun openFolder(tree: Uri, into: MutableList<OpenedFile>) {
+        val columns = arrayOf(
+            Document.COLUMN_DOCUMENT_ID,
+            Document.COLUMN_DISPLAY_NAME,
+            Document.COLUMN_MIME_TYPE,
+            Document.COLUMN_FLAGS,
+        )
+        val folders = ArrayDeque(listOf(DocumentsContract.getTreeDocumentId(tree) to folderName(tree)))
+        while (folders.isNotEmpty()) {
+            val (folderId, folderPath) = folders.removeFirst()
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folderId)
+            val cursor = contentResolver.query(children, columns, null, null, null)
+                ?: throw IOException("Cannot read $folderPath")
+            cursor.use {
+                while (it.moveToNext()) {
+                    val id = it.getString(0)
+                    val name = it.getString(1) ?: continue
+                    val path = "$folderPath/$name"
+                    if (it.getString(2) == Document.MIME_TYPE_DIR) {
+                        folders.add(id to path)
+                    } else if (it.getInt(3) and Document.FLAG_VIRTUAL_DOCUMENT == 0) {
+                        val file = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                        into.add(OpenedFile(openSeekable(file), name, path))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun folderName(tree: Uri): String {
+        val id = DocumentsContract.getTreeDocumentId(tree)
+        return queryDisplayNameAndSize(DocumentsContract.buildDocumentUriUsingTree(tree, id)).first
+    }
+
+    /**
+     * Opens [uri] as a real file. Some cloud providers only offer a pipe, which
+     * has no size and cannot resume, so that is saved to a temporary file.
+     */
+    private fun openSeekable(uri: Uri): ParcelFileDescriptor {
+        val direct = contentResolver.openFileDescriptor(uri, "r")
+            ?: throw IOException("Cannot open $uri")
+        if (direct.statSize >= 0) return direct
+        val copy = File.createTempFile("outgoing", null, cacheDir)
+        try {
+            ParcelFileDescriptor.AutoCloseInputStream(direct).use { input ->
+                copy.outputStream().use { input.copyTo(it) }
+            }
+            return ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY)
+        } finally {
+            // The open descriptor keeps the data until it is closed.
+            copy.delete()
+        }
     }
 
     private fun queryDisplayNameAndSize(uri: Uri): Pair<String, Long> {

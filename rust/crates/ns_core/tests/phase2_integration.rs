@@ -221,6 +221,7 @@ async fn unix_raw_fd_streaming_sends_without_copy() {
                 fd: raw_fd,
                 name: "camera_roll.jpg".into(),
                 size: payload.len() as u64,
+                rel_path: Some("Album/2026/camera_roll.jpg".into()),
             }],
         )
         .await
@@ -240,7 +241,7 @@ async fn unix_raw_fd_streaming_sends_without_copy() {
         }
     }
 
-    let recv = std::fs::read(dir_b.path().join("downloads").join("camera_roll.jpg")).unwrap();
+    let recv = std::fs::read(dir_b.path().join("downloads/Album/2026/camera_roll.jpg")).unwrap();
     assert_eq!(recv, payload);
 
     // Ensure peer still present after FD transfer.

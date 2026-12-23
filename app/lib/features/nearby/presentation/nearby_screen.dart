@@ -1,14 +1,17 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:android_file_picker/android_file_picker.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/engine/engine_models.dart';
 import '../../../core/engine/engine_providers.dart';
 import '../../../core/platform/proximity_shim.dart';
+import '../../../core/platform/share_intent_shim.dart';
 import '../../../core/ui/app_colors.dart';
 import '../../../core/ui/app_components.dart';
 import '../../../core/ui/app_icons.dart';
@@ -26,7 +29,8 @@ class NearbyScreen extends ConsumerWidget {
         .watch(engineUiProvider.select((s) => s.peers))
         .values
         .toList(growable: false);
-    void send(Peer peer) => _send(context, ref, peer);
+    final busy = ref.watch(fileWorkProvider) != FileWork.none;
+    final send = busy ? null : (Peer peer) => _send(context, ref, peer);
 
     return Scaffold(
       body: LayoutBuilder(
@@ -114,26 +118,46 @@ class NearbyScreen extends ConsumerWidget {
   Future<void> _send(BuildContext context, WidgetRef ref, Peer peer) async {
     final shared = ref.read(pendingShareItemsProvider);
     final engine = ref.read(engineUiProvider.notifier);
+    final work = ref.read(fileWorkProvider.notifier);
     try {
-      if (shared.isNotEmpty) {
-        await engine.sendFds(peer, shared);
-        ref.read(pendingShareItemsProvider.notifier).markSent();
-      } else {
-        var paths = ref.read(stagedFilesProvider);
-        if (paths.isEmpty) paths = await _pickFiles();
-        if (paths.isEmpty) return;
-        await engine.sendFiles(peer, paths);
-      }
-      if (context.mounted) context.go('/transfers');
+      await work.run(FileWork.preparing, () async {
+        if (shared.isNotEmpty) {
+          await engine.sendFds(peer, shared);
+          ref.read(pendingShareItemsProvider.notifier).markSent();
+        } else {
+          var files = ref.read(stagedFilesProvider);
+          if (files.isEmpty) {
+            work.advance(FileWork.adding);
+            files = await _pickFiles();
+            if (files.isEmpty) return;
+            work.advance(FileWork.preparing);
+          }
+          await engine.sendStaged(peer, files);
+        }
+        if (context.mounted) context.go('/transfers');
+      });
     } catch (e) {
       if (context.mounted) showNotice(context, describeError(e));
     }
   }
 }
 
-Future<List<String>> _pickFiles() async {
-  final picked = await FilePicker.pickFiles();
-  return picked.map((f) => f.path).whereType<String>().toList(growable: false);
+Future<List<StagedFile>> _pickFiles() async {
+  // Copies left by versions that let the picker copy every file.
+  if (Platform.isAndroid) unawaited(FilePicker.clearTemporaryFiles());
+  final picked = await FilePicker.pickFiles(
+    // By default Android copies each file into the app first, which takes long
+    // and needs the space twice for big files.
+    androidOptions: const FilePickerAndroidOptions(
+      safOptions: AndroidSAFOptions(copyToCache: false),
+    ),
+  );
+  return [
+    for (final f in picked)
+      if (f.path ?? (f.uri.isScheme('content') ? '${f.uri}' : null)
+          case final location?)
+        StagedFile(location: location, name: f.name, size: f.lengthSync()),
+  ];
 }
 
 /// The wave field with this device in the middle and others around it.
@@ -148,7 +172,9 @@ class _Stage extends ConsumerStatefulWidget {
   /// Fades the bottom edge into the page instead of ending in a clean edge.
   final bool blendsIntoPage;
   final List<Peer> peers;
-  final ValueChanged<Peer> onSend;
+
+  /// Null while files are being added or prepared.
+  final ValueChanged<Peer>? onSend;
   final EdgeInsets headerPadding;
 
   @override
@@ -245,7 +271,13 @@ class _StageState extends ConsumerState<_Stage> {
                   _slot(i),
                   116,
                   32,
-                  _PeerNode(peer: peer, onTap: () => widget.onSend(peer)),
+                  _PeerNode(
+                    peer: peer,
+                    onTap: switch (widget.onSend) {
+                      final send? => () => send(peer),
+                      null => null,
+                    },
+                  ),
                 ),
               // Quiets the waves behind the title.
               Positioned(
@@ -328,7 +360,7 @@ class _PeerNode extends StatelessWidget {
   const _PeerNode({required this.peer, required this.onTap});
 
   final Peer peer;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -394,11 +426,13 @@ class _Tray extends ConsumerWidget {
     final text = Theme.of(context).textTheme;
     final shared = ref.watch(pendingShareItemsProvider);
     final staged = ref.watch(stagedFilesProvider);
+    final work = ref.watch(fileWorkProvider);
 
     if (shared.isNotEmpty) {
       final bytes = shared.fold<int>(0, (n, i) => n + i.size);
       return _TrayPanel(
         title: _title(shared.length, formatBytes(bytes)),
+        work: work,
         onClear: () => ref.read(pendingShareItemsProvider.notifier).discard(),
         rows: [
           for (final f in shared.take(_visible))
@@ -409,20 +443,25 @@ class _Tray extends ConsumerWidget {
     }
 
     if (staged.isNotEmpty) {
+      final sizes = staged.map((f) => f.size);
+      final bytes = sizes.contains(null)
+          ? null
+          : sizes.nonNulls.fold<int>(0, (a, b) => a + b);
       return _TrayPanel(
-        title: _title(staged.length),
+        title: _title(staged.length, bytes == null ? null : formatBytes(bytes)),
+        work: work,
         onClear: () => ref.read(stagedFilesProvider.notifier).clear(),
         rows: [
-          for (final path in staged.take(_visible))
+          for (final file in staged.take(_visible))
             FileRow(
-              name: _basename(path),
-              icon: FileSystemEntity.isDirectorySync(path)
-                  ? AppAssets.fileFolder
-                  : null,
+              name: file.name,
+              size: file.size,
+              icon: file.isFolder ? AppAssets.fileFolder : null,
               trailing: IconButton(
-                tooltip: 'Remove ${_basename(path)}',
-                onPressed: () =>
-                    ref.read(stagedFilesProvider.notifier).remove(path),
+                tooltip: 'Remove ${file.name}',
+                onPressed: work != FileWork.none
+                    ? null
+                    : () => ref.read(stagedFilesProvider.notifier).remove(file),
                 icon: const Icon(AppIcons.close, size: 16),
               ),
             ),
@@ -444,6 +483,10 @@ class _Tray extends ConsumerWidget {
             style: text.bodyMedium,
           ),
           const SizedBox(height: 18),
+          if (work != FileWork.none) ...[
+            _FileWorkStatus(work),
+            const SizedBox(height: 14),
+          ],
           const _AddButtons(primary: true),
         ],
       ),
@@ -459,10 +502,37 @@ class _Tray extends ConsumerWidget {
     padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
     child: Text('and $n more', style: text.bodySmall),
   );
+}
 
-  static String _basename(String path) => path
-      .split(RegExp(r'[/\\]'))
-      .lastWhere((s) => s.isNotEmpty, orElse: () => path);
+/// Says that files are being worked on, so a wait does not look like a freeze.
+class _FileWorkStatus extends StatelessWidget {
+  const _FileWorkStatus(this.work);
+
+  final FileWork work;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      child: Row(
+        children: [
+          const SizedBox.square(
+            dimension: 16,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              work == FileWork.adding
+                  ? 'Adding files…'
+                  : 'Getting files ready to send…',
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _TrayPanel extends StatelessWidget {
@@ -470,12 +540,14 @@ class _TrayPanel extends StatelessWidget {
     required this.title,
     required this.rows,
     required this.onClear,
+    required this.work,
     this.footer,
   });
 
   final String title;
   final List<Widget> rows;
   final VoidCallback onClear;
+  final FileWork work;
   final Widget? footer;
 
   @override
@@ -491,7 +563,10 @@ class _TrayPanel extends StatelessWidget {
             children: [
               const SizedBox(width: 4),
               Expanded(child: Text(title, style: text.titleMedium)),
-              TextButton(onPressed: onClear, child: const Text('Clear')),
+              TextButton(
+                onPressed: work == FileWork.none ? onClear : null,
+                child: const Text('Clear'),
+              ),
             ],
           ),
           const SizedBox(height: 4),
@@ -507,7 +582,9 @@ class _TrayPanel extends StatelessWidget {
           const SizedBox(height: 14),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Text('Now pick a device.', style: text.bodyMedium),
+            child: work == FileWork.none
+                ? Text('Now pick a device.', style: text.bodyMedium)
+                : _FileWorkStatus(work),
           ),
           if (footer != null) ...[const SizedBox(height: 14), footer!],
         ],
@@ -524,12 +601,12 @@ class _AddButtons extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    Future<void> add(Future<List<String>> Function() pick) async {
+    final work = ref.read(fileWorkProvider.notifier);
+    final staged = ref.read(stagedFilesProvider.notifier);
+    final busy = ref.watch(fileWorkProvider) != FileWork.none;
+    Future<void> add(Future<List<StagedFile>> Function() pick) async {
       try {
-        final paths = await pick();
-        if (paths.isNotEmpty) {
-          ref.read(stagedFilesProvider.notifier).addPaths(paths);
-        }
+        await work.run(FileWork.adding, () async => staged.add(await pick()));
       } catch (e) {
         if (context.mounted) showNotice(context, describeError(e));
       }
@@ -539,8 +616,14 @@ class _AddButtons extends ConsumerWidget {
     void folder() => add(() async {
       final uri = await FilePicker.pickDirectory();
       if (uri == null) return const [];
-      final path = uri.scheme == 'file' ? uri.toFilePath() : uri.path;
-      return [if (path.isNotEmpty) path];
+      if (uri.isScheme('file')) {
+        return [StagedFile.path(uri.toFilePath(), isFolder: true)];
+      }
+      final location = '$uri';
+      final name = await ref.read(shareIntentShimProvider).folderName(location);
+      return [
+        StagedFile(location: location, name: name ?? 'Folder', isFolder: true),
+      ];
     });
     const fileIcon = Icon(AppIcons.stageFiles, size: 18);
 
@@ -550,18 +633,18 @@ class _AddButtons extends ConsumerWidget {
       children: [
         if (primary)
           FilledButton.icon(
-            onPressed: files,
+            onPressed: busy ? null : files,
             icon: fileIcon,
             label: const Text('Add files'),
           )
         else
           OutlinedButton.icon(
-            onPressed: files,
+            onPressed: busy ? null : files,
             icon: fileIcon,
             label: const Text('Add files'),
           ),
         OutlinedButton.icon(
-          onPressed: folder,
+          onPressed: busy ? null : folder,
           icon: const Icon(AppIcons.folder, size: 18),
           label: const Text('Add folder'),
         ),
@@ -574,11 +657,14 @@ class _DeviceList extends StatelessWidget {
   const _DeviceList({required this.peers, required this.onSend});
 
   final List<Peer> peers;
-  final ValueChanged<Peer> onSend;
+
+  /// Null while files are being added or prepared.
+  final ValueChanged<Peer>? onSend;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    final send = onSend;
     if (peers.isEmpty) {
       return Panel(
         child: Row(
@@ -664,9 +750,10 @@ class _DeviceList extends StatelessWidget {
                         label: 'Send to ${peer.name}',
                         excludeSemantics: true,
                         button: true,
-                        onTap: () => onSend(peer),
+                        enabled: send != null,
+                        onTap: send == null ? null : () => send(peer),
                         child: FilledButton(
-                          onPressed: () => onSend(peer),
+                          onPressed: send == null ? null : () => send(peer),
                           child: const Text('Send'),
                         ),
                       ),

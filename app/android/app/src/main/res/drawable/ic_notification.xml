@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Near Share mark in one color, as the status bar needs. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="720"
+    android:viewportHeight="720">
+    <group android:translateX="-152" android:translateY="-152">
+        <path
+            android:pathData="M361.5,361.5A384,384 0,0 1,662.5 662.5A384,384 0,0 1,361.5 361.5z"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="60"
+            android:strokeLineCap="round" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M286,738m-104,0a104,104 0,1 1,208 0a104,104 0,1 1,-208 0" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M738,286m-104,0a104,104 0,1 1,208 0a104,104 0,1 1,-208 0" />
+    </group>
+</vector>

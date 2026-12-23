@@ -239,8 +239,12 @@ class FakeEngineRepository implements EngineRepository {
     required String peerId,
     required List<SharedFdItem> fds,
   }) async {
+    sentFds.addAll(fds);
     return 'transfer-fd-1';
   }
+
+  /// Everything passed to [sendFds].
+  final List<SharedFdItem> sentFds = [];
 
   bool _throttled = false;
 

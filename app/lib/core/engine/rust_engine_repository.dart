@@ -206,6 +206,7 @@ class RustEngineRepository implements EngineRepository {
               fd: f.fd,
               name: f.name,
               size: BigInt.from(f.size),
+              relPath: f.relPath,
             ),
           )
           .toList(growable: false),

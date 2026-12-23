@@ -86,6 +86,8 @@ pub enum SendSource {
         fd: std::os::fd::RawFd,
         name: String,
         size: u64,
+        /// Path inside a shared folder, starting with the folder's own name.
+        rel_path: Option<String>,
     },
 }
 
@@ -164,7 +166,12 @@ pub async fn build_send_sources(
                 }
             }
             #[cfg(unix)]
-            SendSource::RawFd { fd, name, size } => {
+            SendSource::RawFd {
+                fd,
+                name,
+                size,
+                rel_path,
+            } => {
                 use std::os::fd::FromRawFd;
                 // SAFETY: Caller transferred ownership of a detached valid FD.
                 let std_file = unsafe { std::fs::File::from_raw_fd(fd) };
@@ -175,7 +182,7 @@ pub async fn build_send_sources(
                         name,
                         size: actual_size,
                         mime: None,
-                        rel_path: None,
+                        rel_path,
                     },
                     ResolvedSendFile::File(std_file),
                 ));

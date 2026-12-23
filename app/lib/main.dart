@@ -1,10 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import 'app/alert_host.dart';
 import 'app/prompt_host.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
@@ -81,7 +82,10 @@ class _NearShareAppState extends ConsumerState<NearShareApp> {
       builder: (context, child) => PromptHost(
         navigatorKey: rootNavigatorKey,
         onAccepted: () => _router.go('/transfers'),
-        child: child!,
+        child: AlertHost(
+          onOpenTransfers: () => _router.go('/transfers'),
+          child: child!,
+        ),
       ),
       debugShowCheckedModeBanner: false,
     );

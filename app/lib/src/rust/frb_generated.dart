@@ -1329,12 +1329,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FdItemDto dco_decode_fd_item_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return FdItemDto(
       fd: dco_decode_i_32(arr[0]),
       name: dco_decode_String(arr[1]),
       size: dco_decode_u_64(arr[2]),
+      relPath: dco_decode_opt_String(arr[3]),
     );
   }
 
@@ -1790,7 +1791,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_fd = sse_decode_i_32(deserializer);
     var var_name = sse_decode_String(deserializer);
     var var_size = sse_decode_u_64(deserializer);
-    return FdItemDto(fd: var_fd, name: var_name, size: var_size);
+    var var_relPath = sse_decode_opt_String(deserializer);
+    return FdItemDto(
+      fd: var_fd,
+      name: var_name,
+      size: var_size,
+      relPath: var_relPath,
+    );
   }
 
   @protected
@@ -2366,6 +2373,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.fd, serializer);
     sse_encode_String(self.name, serializer);
     sse_encode_u_64(self.size, serializer);
+    sse_encode_opt_String(self.relPath, serializer);
   }
 
   @protected
