@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import 'prism_tokens.dart';
+import 'app_colors.dart';
 
 /// Bundled brand, duotone SVG, spot illustration, and Lottie asset paths.
 abstract final class AppAssets {
-  /// Master Near Share geometric brand mark on `#FFFFFF`.
+  /// App icon artwork, including its background.
   static const String brandLogoSvg = 'assets/brand/near_share_logo.svg';
+
+  /// The brand mark on its own.
+  static const String brandMarkSvg = 'assets/brand/near_share_mark.svg';
 
   /// Spatial radar empty-state spot illustration.
   static const String illustRadar =
@@ -53,16 +56,17 @@ abstract final class AppAssets {
   /// Resolves the bespoke duotone hardware SVG path for a peer [model].
   static String deviceSvgForModel(String model) {
     final normalized = model.toLowerCase();
-    if (normalized.contains('iphone') || normalized.contains('ios')) {
-      return 'assets/icons/device_iphone.svg';
-    }
     if (normalized.contains('ipad')) {
       return 'assets/icons/device_ipad.svg';
+    }
+    if (normalized.contains('iphone') || normalized.contains('ios')) {
+      return 'assets/icons/device_iphone.svg';
     }
     if (normalized.contains('android') || normalized.contains('pixel')) {
       return 'assets/icons/device_android.svg';
     }
-    if (normalized.contains('mac')) {
+    // Checked before Windows because "darwin" contains "win".
+    if (normalized.contains('mac') || normalized.contains('darwin')) {
       return 'assets/icons/device_mac.svg';
     }
     if (normalized.contains('win')) {
@@ -144,6 +148,16 @@ abstract final class AppIcons {
   /// QR pairing code icon.
   static const IconData qrCode = LucideIcons.qrCode;
 
+  /// Camera scanner icon.
+  static const IconData scan = LucideIcons.scanLine;
+
+  /// Camera light on and off icons.
+  static const IconData torchOn = LucideIcons.flashlight;
+  static const IconData torchOff = LucideIcons.flashlightOff;
+
+  /// Blocked camera icon.
+  static const IconData cameraOff = LucideIcons.cameraOff;
+
   /// 6-digit SPAKE2 PIN keypad icon.
   static const IconData pinKey = LucideIcons.keyRound;
 
@@ -207,6 +221,9 @@ abstract final class AppIcons {
   /// High-speed throughput lightning icon.
   static const IconData bolt = LucideIcons.zap;
 
+  /// Return to the previous screen.
+  static const IconData back = LucideIcons.arrowLeft;
+
   /// Search filter input icon.
   static const IconData search = LucideIcons.search;
 
@@ -241,87 +258,87 @@ abstract final class AppIcons {
   static const IconData themeDark = LucideIcons.moon;
 }
 
-/// Renders the bespoke Near Share brand mark inside a crisp bordered squircle.
-class BrandLogoMark extends StatelessWidget {
-  /// Creates a [BrandLogoMark].
-  const BrandLogoMark({this.size = 40, super.key});
+/// Draws a bundled SVG, swapping its palette keys for the theme's colours.
+class ThemedSvg extends StatelessWidget {
+  const ThemedSvg(this.asset, {this.width, this.height, super.key});
 
-  /// Outer width and height in logical pixels.
-  final double size;
+  /// The operating system icon for a device [model].
+  ThemedSvg.device(String model, {double size = 28, super.key})
+    : asset = AppAssets.deviceSvgForModel(model),
+      width = size,
+      height = size;
+
+  /// The file type icon for a file [name].
+  ThemedSvg.file(String name, {double size = 28, super.key})
+    : asset = AppAssets.fileSvgForName(name),
+      width = size,
+      height = size;
+
+  final String asset;
+  final double? width;
+  final double? height;
 
   @override
   Widget build(BuildContext context) {
-    final prism = context.prism;
-    final radius = size * 0.28;
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFFFFF),
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: prism.borderSubtle),
-        boxShadow: prism.cardShadow,
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: ExcludeSemantics(
-        child: SvgPicture.asset(
-          AppAssets.brandLogoSvg,
-          width: size,
-          height: size,
-          fit: BoxFit.cover,
-        ),
+    return ExcludeSemantics(
+      child: SvgPicture.asset(
+        asset,
+        width: width,
+        height: height,
+        colorMapper: _ThemeColorMapper(context.colors),
       ),
     );
   }
 }
 
-/// Renders one of Near Share's custom duotone `#FFFFFF`-plated SVG emblems for
-/// hardware models, file types, or cryptographic protocol badges.
-class DuotoneSvgBadge extends StatelessWidget {
-  /// Creates a [DuotoneSvgBadge] for an explicit SVG [assetPath].
-  const DuotoneSvgBadge({required this.assetPath, this.size = 44, super.key});
+/// Maps the generator's palette keys (scripts/generate_ui_assets.py).
+@immutable
+class _ThemeColorMapper extends ColorMapper {
+  const _ThemeColorMapper(this.colors);
 
-  /// Creates a hardware-specific [DuotoneSvgBadge] for a peer [model].
-  factory DuotoneSvgBadge.forDeviceModel(String model, {double size = 46}) {
-    return DuotoneSvgBadge(
-      assetPath: AppAssets.deviceSvgForModel(model),
-      size: size,
-    );
+  final AppColors colors;
+
+  @override
+  Color substitute(
+    String? id,
+    String elementName,
+    String attributeName,
+    Color color,
+  ) {
+    final mapped = switch (color.toARGB32() & 0xFFFFFF) {
+      0x4FB3FF => colors.self,
+      0xFF9A62 => colors.peer,
+      0xDCE9F2 => colors.inkSoft,
+      0x16293A => colors.inset,
+      0x6FE3A5 => colors.trust,
+      _ => color,
+    };
+    return mapped.withValues(alpha: color.a);
   }
 
-  /// Creates a file-category [DuotoneSvgBadge] for a file [name].
-  factory DuotoneSvgBadge.forFileName(String name, {double size = 38}) {
-    return DuotoneSvgBadge(
-      assetPath: AppAssets.fileSvgForName(name),
-      size: size,
-    );
-  }
+  @override
+  bool operator ==(Object other) =>
+      other is _ThemeColorMapper && other.colors == colors;
 
-  /// Bundled SVG asset path under `assets/icons/`.
-  final String assetPath;
+  @override
+  int get hashCode => colors.hashCode;
+}
 
-  /// Outer square dimension in logical pixels.
+/// The app icon in a rounded tile.
+class BrandTile extends StatelessWidget {
+  const BrandTile({this.size = 44, super.key});
+
   final double size;
 
   @override
   Widget build(BuildContext context) {
-    final prism = context.prism;
-    final radius = size * 0.26;
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFFFFF),
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: prism.borderSubtle),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: ExcludeSemantics(
+    return ExcludeSemantics(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(size * 0.28),
         child: SvgPicture.asset(
-          assetPath,
+          AppAssets.brandLogoSvg,
           width: size,
           height: size,
-          fit: BoxFit.cover,
         ),
       ),
     );

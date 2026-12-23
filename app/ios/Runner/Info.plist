@@ -38,6 +38,10 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>FlutterDeepLinkingEnabled</key>
+	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>Near Share uses the camera to scan the pairing code on another device.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Near Share uses Bluetooth Low Energy to discover nearby devices for fast local file transfers.</string>
 	<key>NFCReaderUsageDescription</key>

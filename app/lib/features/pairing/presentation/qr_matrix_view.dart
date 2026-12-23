@@ -1,51 +1,39 @@
 import 'package:flutter/material.dart';
 
-import '../../../core/ui/app_motion.dart';
-import '../../../core/ui/prism_tokens.dart';
+import '../../../core/ui/app_layout.dart';
 
-/// Paints a Rust-generated boolean QR matrix on a crisp plain white (`#FFFFFF`)
-/// pass framed with precision Sonic Indigo viewfinder brackets.
+/// Paints a QR matrix. Always dark on white, whatever the theme, because many
+/// scanners cannot read inverted codes.
 class QrMatrixView extends StatelessWidget {
-  /// Creates a [QrMatrixView].
   const QrMatrixView({
     required this.size,
     required this.modules,
-    this.dimension = 232,
+    this.dimension = 248,
+    this.semanticLabel = 'Pairing QR code',
     super.key,
   });
 
-  /// Width and height of the square QR grid in modules.
+  /// Modules per side.
   final int size;
 
-  /// Row-major boolean list of dark (`true`) and light (`false`) QR modules.
+  /// Row-major modules, `true` for dark.
   final List<bool> modules;
 
-  /// Visual outer side length in logical pixels.
   final double dimension;
+  final String semanticLabel;
 
   @override
   Widget build(BuildContext context) {
-    final prism = context.prism;
-    return FadeSlideEntrance(
-      offsetY: 8,
-      child: Semantics(
-        label: 'Pairing QR code',
-        child: Container(
-          width: dimension,
-          height: dimension,
-          decoration: BoxDecoration(
-            color: const Color(0xFFFFFFFF),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: prism.borderStrong, width: 1.5),
-            boxShadow: prism.cardShadow,
-          ),
-          padding: const EdgeInsets.all(14),
-          child: CustomPaint(
-            painter: _QrPainter(
-              gridSize: size,
-              modules: modules,
-              bracketColor: prism.brand,
-            ),
+    return Semantics(
+      image: true,
+      label: semanticLabel,
+      child: SizedBox.square(
+        dimension: dimension,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppRadius.panel),
+          child: ColoredBox(
+            color: Colors.white,
+            child: CustomPaint(painter: _QrPainter(size, modules)),
           ),
         ),
       ),
@@ -54,77 +42,37 @@ class QrMatrixView extends StatelessWidget {
 }
 
 class _QrPainter extends CustomPainter {
-  const _QrPainter({
-    required this.gridSize,
-    required this.modules,
-    required this.bracketColor,
-  });
+  const _QrPainter(this.gridSize, this.modules);
 
   final int gridSize;
   final List<bool> modules;
-  final Color bracketColor;
+
+  /// The QR standard asks for four clear modules on every side.
+  static const _quiet = 4;
 
   @override
   void paint(Canvas canvas, Size size) {
-    _paintCornerBrackets(canvas, size);
     if (gridSize <= 0 || modules.length < gridSize * gridSize) return;
-    const quiet = 2.4;
-    final total = gridSize + quiet * 2;
-    final cell = size.shortestSide / total;
-    final paint = Paint()..color = const Color(0xFF0F172A);
-
+    final cell = size.shortestSide / (gridSize + _quiet * 2);
+    final path = Path();
     for (var y = 0; y < gridSize; y++) {
       for (var x = 0; x < gridSize; x++) {
-        if (modules[y * gridSize + x]) {
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(
-              Rect.fromLTWH(
-                (x + quiet) * cell,
-                (y + quiet) * cell,
-                cell + 0.35,
-                cell + 0.35,
-              ),
-              Radius.circular(cell * 0.18),
-            ),
-            paint,
-          );
-        }
+        if (!modules[y * gridSize + x]) continue;
+        // Slight overlap hides hairline seams between modules.
+        path.addRect(
+          Rect.fromLTWH(
+            (x + _quiet) * cell,
+            (y + _quiet) * cell,
+            cell + 0.3,
+            cell + 0.3,
+          ),
+        );
       }
     }
-  }
-
-  void _paintCornerBrackets(Canvas canvas, Size size) {
-    const len = 16.0;
-    final paint = Paint()
-      ..color = bracketColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5
-      ..strokeCap = StrokeCap.round;
-
-    final w = size.width;
-    final h = size.height;
-
-    final path = Path()
-      ..moveTo(0, len)
-      ..lineTo(0, 0)
-      ..lineTo(len, 0)
-      ..moveTo(w - len, 0)
-      ..lineTo(w, 0)
-      ..lineTo(w, len)
-      ..moveTo(0, h - len)
-      ..lineTo(0, h)
-      ..lineTo(len, h)
-      ..moveTo(w - len, h)
-      ..lineTo(w, h)
-      ..lineTo(w, h - len);
-
-    canvas.drawPath(path, paint);
+    canvas.drawPath(path, Paint()..color = const Color(0xFF07131F));
   }
 
   @override
-  bool shouldRepaint(covariant _QrPainter oldDelegate) {
-    return oldDelegate.gridSize != gridSize ||
-        oldDelegate.modules != modules ||
-        oldDelegate.bracketColor != bracketColor;
-  }
+  bool shouldRepaint(covariant _QrPainter old) =>
+      old.gridSize != gridSize || old.modules != modules;
 }

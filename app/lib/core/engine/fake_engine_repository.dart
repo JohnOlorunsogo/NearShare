@@ -175,6 +175,10 @@ class FakeEngineRepository implements EngineRepository {
   }
 
   @override
+  Future<PairingPreview> previewPairingLink(String uri) async =>
+      const PairingPreview(id: 'qr-peer-1', name: 'QR Peer', model: 'android');
+
+  @override
   Future<Peer> pairFromQr({required String uri, bool trust = true}) async {
     return (await pairFromQrDetailed(uri: uri, trust: trust)).peer;
   }

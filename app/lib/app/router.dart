@@ -8,12 +8,17 @@ import '../features/nearby/presentation/nearby_screen.dart';
 import '../features/pairing/presentation/pair_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
 import '../features/transfer/presentation/transfers_screen.dart';
+import 'prompt_host.dart';
 import 'shell.dart';
+
+/// Lets [PromptHost] show dialogs over whichever screen is open.
+final rootNavigatorKey = GlobalKey<NavigatorState>();
 
 /// Creates the declarative `go_router` configuration with animated modal
 /// routes and persistent adaptive navigation branches.
 GoRouter createRouter() {
   return GoRouter(
+    navigatorKey: rootNavigatorKey,
     initialLocation: '/nearby',
     routes: [
       GoRoute(

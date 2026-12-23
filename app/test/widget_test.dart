@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,8 +12,98 @@ import 'package:near_share/core/platform/direct_link_shim.dart';
 import 'package:near_share/core/platform/proximity_shim.dart';
 import 'package:near_share/core/ui/app_components.dart';
 import 'package:near_share/core/ui/app_icons.dart';
+import 'package:near_share/core/ui/app_layout.dart';
+import 'package:near_share/core/ui/app_motion.dart';
+import 'package:near_share/core/ui/wave_field.dart';
 import 'package:near_share/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+const _pixel = Peer(
+  id: 'peer1',
+  pubkeyHex: 'bb',
+  name: 'Pixel 9 Pro',
+  model: 'android',
+  addrs: ['192.168.1.20:52188'],
+  trusted: true,
+);
+const _studio = Peer(
+  id: 'peer2',
+  pubkeyHex: 'cc',
+  name: 'Studio Mac',
+  model: 'macos',
+  addrs: ['192.168.1.21:52188'],
+  trusted: false,
+);
+
+const _record = TransferRecord(
+  id: 'hist-1',
+  peerId: 'peer-1',
+  peerName: 'Studio Mac',
+  direction: 'receive',
+  status: 'completed',
+  createdAtEpochSec: 1700000000,
+  totalBytes: 6 * 1024 * 1024,
+  files: [
+    TransferFile(
+      transferId: 'hist-1',
+      fileId: 0,
+      name: 'clip.mp4',
+      size: 5 * 1024 * 1024,
+      path: '/tmp/clip.mp4',
+      bytesDone: 5 * 1024 * 1024,
+      status: 'completed',
+    ),
+    TransferFile(
+      transferId: 'hist-1',
+      fileId: 1,
+      name: 'notes.pdf',
+      size: 1024 * 1024,
+      path: '/tmp/notes.pdf',
+      bytesDone: 1024 * 1024,
+      status: 'completed',
+    ),
+  ],
+);
+
+const _knownStudio = KnownDevice(
+  id: 'abcdef123456',
+  pubkeyHex: 'cc99aa11bb223344556677889900ff11',
+  name: 'Studio Mac',
+  model: 'macos',
+  trusted: true,
+  lastSeenEpochSec: 1700000000,
+);
+
+SasRequiredEvent _sas(String id, String peer) => SasRequiredEvent(
+  SasPrompt(
+    sessionId: id,
+    peerId: 'id-$peer',
+    peerName: peer,
+    sasCode: '482 910',
+    isInitiator: true,
+  ),
+);
+
+IncomingOfferEvent _offer(String id, String peer) => IncomingOfferEvent(
+  IncomingOffer(
+    transferId: id,
+    peerId: 'id-$peer',
+    peerName: peer,
+    files: const [FileOfferItem(id: 0, name: 'slides.pdf', size: 2 << 20)],
+    totalBytes: 2 << 20,
+    peerTrusted: true,
+  ),
+);
+
+TransferProgressEvent _progress(String id, {int done = 1 << 20}) =>
+    TransferProgressEvent(
+      transferId: id,
+      bytesDone: done,
+      totalBytes: 2 << 20,
+      filesDone: 0,
+      totalFiles: 1,
+      speedBps: 256 << 10,
+    );
 
 void main() {
   setUp(() {
@@ -21,13 +113,16 @@ void main() {
     });
   });
 
-  Widget buildTestApp(
+  Widget app(
     FakeEngineRepository fake, {
     DirectLinkShim? directLink,
     ProximityShim? proximity,
-    ThemeMode initialTheme = ThemeMode.light,
+    ThemeMode theme = ThemeMode.light,
+    FutureOr<EngineStartInfo> Function(Ref ref)? bootstrap,
   }) {
     return ProviderScope(
+      key: UniqueKey(),
+      retry: (_, _) => null,
       overrides: [
         engineRepositoryProvider.overrideWithValue(fake),
         if (directLink != null)
@@ -35,384 +130,611 @@ void main() {
         if (proximity != null)
           proximityShimProvider.overrideWithValue(proximity),
         engineBootstrapProvider.overrideWith(
-          (ref) async => const EngineStartInfo(
-            deviceId: 'localdevice1234',
-            pubkeyHex: 'aa11bb22cc33dd44ee55ff6677889900',
-            port: 52188,
-          ),
+          bootstrap ??
+              (ref) async => const EngineStartInfo(
+                deviceId: 'localdevice1234',
+                pubkeyHex: 'aa11bb22cc33dd44ee55ff6677889900',
+                port: 52188,
+              ),
         ),
-        appSettingsProvider.overrideWith(
-          () => _FakeSettingsNotifier(initialTheme: initialTheme),
-        ),
+        appSettingsProvider.overrideWith(() => _FakeSettings(theme)),
       ],
       child: const NearShareApp(),
     );
   }
 
-  testWidgets('Bundled Lottie animations and SVG assets parse cleanly', (
-    tester,
-  ) async {
-    const lottiePaths = [
-      AppAssets.animRadar,
-      AppAssets.animTransferBeam,
-      AppAssets.animShieldLock,
-      AppAssets.animHotspotBeacon,
-    ];
-    for (final path in lottiePaths) {
-      final data = await rootBundle.load(path);
-      final comp = await LottieComposition.fromByteData(data);
-      expect(comp.duration.inMilliseconds, greaterThan(0));
+  Future<void> start(WidgetTester tester, Widget widget, {Size? size}) async {
+    if (size != null) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+    await tester.pumpWidget(widget);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> tapText(WidgetTester tester, String text) async {
+    final target = find.text(text).last;
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+  }
+
+  ProviderContainer container(WidgetTester tester) =>
+      ProviderScope.containerOf(tester.element(find.byType(NearShareApp)));
+
+  const phone = Size(390, 844);
+  const desktop = Size(1280, 840);
+
+  group('Assets', () {
+    testWidgets('animations parse', (tester) async {
+      for (final path in const [
+        AppAssets.animRadar,
+        AppAssets.animTransferBeam,
+        AppAssets.animShieldLock,
+        AppAssets.animHotspotBeacon,
+      ]) {
+        final data = await rootBundle.load(path);
+        final composition = await LottieComposition.fromByteData(data);
+        expect(composition.duration.inMilliseconds, greaterThan(0));
+        expect(composition.warnings, isEmpty, reason: path);
+      }
+    });
+
+    testWidgets('drawings use palette keys the theme can replace', (
+      tester,
+    ) async {
+      for (final path in [
+        AppAssets.illustRadar,
+        AppAssets.illustTransfer,
+        AppAssets.illustHistory,
+        AppAssets.illustVault,
+        AppAssets.badgeBlake3,
+        AppAssets.badgeQuic,
+        AppAssets.badgeMesh,
+        for (final m in ['ios', 'ipad', 'android', 'macos', 'windows', 'linux'])
+          AppAssets.deviceSvgForModel(m),
+        for (final f in ['a.png', 'a.mp4', 'a.mp3', 'a.zip', 'a.dart', 'a.pdf'])
+          AppAssets.fileSvgForName(f),
+      ]) {
+        final raw = await rootBundle.loadString(path);
+        final colors = RegExp('#[0-9A-Fa-f]{6}')
+            .allMatches(raw)
+            .map((m) => m[0])
+            .toSet();
+        expect(colors, isNotEmpty, reason: path);
+        expect(
+          const {'#4FB3FF', '#FF9A62', '#DCE9F2', '#16293A', '#6FE3A5'},
+          containsAll(colors),
+          reason: path,
+        );
+      }
+    });
+
+    test('a Darwin device gets the Mac icon, not the Windows one', () {
+      expect(AppAssets.deviceSvgForModel('darwin'), contains('device_mac'));
+      expect(AppAssets.deviceSvgForModel('ipados'), contains('device_ipad'));
+      expect(AppAssets.deviceSvgForModel('Win32'), contains('device_windows'));
+    });
+  });
+
+  group('Layout', () {
+    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+      for (final (name, size) in [('phone', phone), ('desktop', desktop)]) {
+        testWidgets('every tab is accessible, ${mode.name} $name', (
+          tester,
+        ) async {
+          final handle = tester.ensureSemantics();
+          // Tests draw shadows as solid shapes, which skews contrast readings.
+          debugDisableShadows = false;
+          final fake = FakeEngineRepository(
+            initialPeers: const [_pixel, _studio],
+            initialHistory: const [_record],
+            initialDevices: const [_knownStudio],
+          );
+          await start(tester, app(fake, theme: mode), size: size);
+
+          for (final tab in [
+            'Nearby',
+            'Transfers',
+            'History',
+            'Devices',
+            'Settings',
+          ]) {
+            await tester.tap(
+              find.descendant(
+                of: find.byType(InkWell),
+                matching: find.text(tab),
+              ),
+            );
+            await tester.pumpAndSettle();
+            await expectLater(
+              tester,
+              meetsGuideline(androidTapTargetGuideline),
+              reason: tab,
+            );
+            await expectLater(
+              tester,
+              meetsGuideline(labeledTapTargetGuideline),
+              reason: tab,
+            );
+            await expectLater(
+              tester,
+              meetsGuideline(textContrastGuideline),
+              reason: tab,
+            );
+          }
+          debugDisableShadows = true;
+          handle.dispose();
+        });
+      }
     }
 
-    const svgPaths = [
-      AppAssets.brandLogoSvg,
-      AppAssets.illustRadar,
-      AppAssets.illustTransfer,
-      AppAssets.illustHistory,
-      AppAssets.illustVault,
-      AppAssets.badgeBlake3,
-      AppAssets.badgeQuic,
-      AppAssets.badgeMesh,
-    ];
-    for (final path in svgPaths) {
-      final raw = await rootBundle.loadString(path);
-      expect(raw, contains('#FFFFFF'));
+    testWidgets('dock on phones, rail on wide windows', (tester) async {
+      final fake = FakeEngineRepository(initialPeers: const [_pixel]);
+      await start(tester, app(fake), size: phone);
+      final dockY = tester.getCenter(find.text('Settings')).dy;
+      expect(dockY, tester.getCenter(find.text('History')).dy);
+      expect(dockY, greaterThan(700));
+
+      tester.view.physicalSize = desktop;
+      await tester.pumpAndSettle();
+      final settings = tester.getCenter(find.text('Settings'));
+      final history = tester.getCenter(find.text('History'));
+      expect(settings.dx, moreOrLessEquals(history.dx, epsilon: 1));
+      expect(settings.dy, greaterThan(history.dy));
+      expect(tester.getSize(find.byType(WaveField)).height, greaterThan(700));
+    });
+
+    testWidgets('large text, small screens, and reduced motion fit', (
+      tester,
+    ) async {
+      final fake = FakeEngineRepository(
+        initialPeers: const [_pixel, _studio],
+        initialHistory: const [_record],
+        initialDevices: const [_knownStudio],
+      );
+      tester.platformDispatcher
+        ..textScaleFactorTestValue = 2
+        ..accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+          disableAnimations: true,
+        );
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      await start(tester, app(fake), size: const Size(360, 560));
+
+      for (final tab in ['Transfers', 'History', 'Devices', 'Settings']) {
+        await tester.tap(find.text(tab).last);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: tab);
+      }
+    });
+
+    testWidgets('empty screens scroll instead of overflowing', (tester) async {
+      await start(
+        tester,
+        app(FakeEngineRepository()),
+        size: const Size(740, 340),
+      );
+      for (final tab in ['Transfers', 'History', 'Devices']) {
+        await tester.tap(find.text(tab).last);
+        await tester.pumpAndSettle();
+        expect(find.byType(EmptyState), findsOneWidget, reason: tab);
+        expect(tester.takeException(), isNull, reason: tab);
+      }
+    });
+  });
+
+  group('Sending', () {
+    testWidgets('staged files go to the chosen device', (tester) async {
+      final fake = FakeEngineRepository(initialPeers: const [_pixel]);
+      await start(tester, app(fake), size: phone);
+      expect(find.byType(WaveField), findsOneWidget);
+
+      container(tester)
+          .read(stagedFilesProvider.notifier)
+          .addPaths(['/tmp/a.png', '/tmp/a.png', '/tmp/b.zip']);
+      await tester.pumpAndSettle();
+      expect(find.text('2 items ready'), findsOneWidget);
+
+      await tapText(tester, 'Send');
+      expect(find.text('Sending to Pixel 9 Pro'), findsOneWidget);
+      // Progress that beat the reply to `sendFiles` is kept.
+      expect(find.text('50%'), findsOneWidget);
+    });
+
+    testWidgets('a transfer that finishes early is not left running', (
+      tester,
+    ) async {
+      final fake = _InstantRepository();
+      await start(tester, app(fake), size: phone);
+      final notifier = container(tester).read(engineUiProvider.notifier);
+      await notifier.sendFiles(_pixel, ['/tmp/a']);
+      fake.emit(_progress('instant'));
+      await tester.pumpAndSettle();
+
+      final transfer = container(tester)
+          .read(engineUiProvider)
+          .activeTransfers['instant']!;
+      expect(transfer.status, 'completed');
+      expect(transfer.peerName, 'Pixel 9 Pro');
+    });
+
+    testWidgets('running transfers can be cancelled, then cleared', (
+      tester,
+    ) async {
+      final fake = FakeEngineRepository(initialPeers: const [_pixel]);
+      await start(tester, app(fake), size: phone);
+      await container(tester)
+          .read(engineUiProvider.notifier)
+          .sendFiles(_pixel, ['/tmp/a']);
+      await tester.pumpAndSettle();
+      await tapText(tester, 'Transfers');
+
+      await tapText(tester, 'Cancel');
+      expect(fake.cancelledTransferIds, ['transfer-fake-1']);
+      expect(find.text('Cancelled'), findsOneWidget);
+
+      await tapText(tester, 'Clear');
+      expect(find.text('Nothing is moving'), findsOneWidget);
+    });
+  });
+
+  group('Prompts', () {
+    testWidgets('matching codes trust the device', (tester) async {
+      final fake = FakeEngineRepository();
+      await start(tester, app(fake));
+      fake.emit(_sas('sas-1', 'iPhone 16'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Do these codes match?'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('Security code 4 8 2 9 1 0'),
+        findsOneWidget,
+      );
+      await tapText(tester, 'Codes match');
+      expect(fake.sasResponses['sas-1'], (matches: true, trust: true));
+      expect(find.byType(Dialog), findsNothing);
+    });
+
+    testWidgets('the back button cannot leave a prompt unanswered', (
+      tester,
+    ) async {
+      final fake = FakeEngineRepository();
+      await start(tester, app(fake));
+      fake
+        ..emit(_sas('sas-1', 'iPhone 16'))
+        ..emit(_offer('offer-1', 'ThinkPad'));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Do these codes match?'), findsOneWidget);
+
+      await tapText(tester, 'Codes are different');
+      expect(fake.sasResponses['sas-1'], (matches: false, trust: false));
+      expect(find.textContaining('ThinkPad wants to send you'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('ThinkPad wants to send you'), findsOneWidget);
+    });
+
+    testWidgets('two offers at once are each answered', (tester) async {
+      final fake = FakeEngineRepository();
+      await start(tester, app(fake), size: phone);
+      fake
+        ..emit(_offer('offer-1', 'ThinkPad'))
+        ..emit(_offer('offer-2', 'Galaxy'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('ThinkPad wants to send you 1 file'), findsOneWidget);
+      await tapText(tester, 'Decline');
+      expect(find.text('Galaxy wants to send you 1 file'), findsOneWidget);
+      await tapText(tester, 'Accept');
+
+      expect(fake.offerResponses, {'offer-1': false, 'offer-2': true});
+      expect(find.text('Receiving from Galaxy'), findsOneWidget);
+
+      fake.emit(_progress('offer-2'));
+      await tester.pump(const Duration(milliseconds: 100));
+      fake.emit(_progress('offer-2', done: 3 << 19));
+      await tester.pumpAndSettle();
+      expect(find.byType(SpeedTrace), findsOneWidget);
+      expect(find.text('75%'), findsOneWidget);
+      expect(find.text('2 s left'), findsOneWidget);
+    });
+
+    testWidgets('a prompt closes when the sender gives up', (tester) async {
+      final fake = FakeEngineRepository();
+      await start(tester, app(fake), size: phone);
+      fake.emit(_offer('offer-1', 'ThinkPad'));
+      await tester.pumpAndSettle();
+      fake.emit(
+        const TransferFinishedEvent(transferId: 'offer-1', status: 'cancelled'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('wants to send you'), findsNothing);
+      expect(find.text('ThinkPad cancelled'), findsOneWidget);
+      expect(fake.offerResponses, isEmpty);
+    });
+
+    testWidgets('prompts appear over the pairing screen', (tester) async {
+      final fake = FakeEngineRepository();
+      await start(tester, app(fake), size: phone);
+      await tapText(tester, 'Pair');
+      fake.emit(_sas('sas-1', 'iPhone 16'));
+      await tester.pumpAndSettle();
+      await tapText(tester, 'Codes match');
+      expect(find.text('Pair a device'), findsOneWidget);
+    });
+  });
+
+  group('History and devices', () {
+    testWidgets('history filters, searches, and opens', (tester) async {
+      final fake = FakeEngineRepository(initialHistory: const [_record]);
+      await start(tester, app(fake), size: phone);
+      await tapText(tester, 'History');
+
+      expect(find.text('From Studio Mac'), findsOneWidget);
+      expect(find.text('Done'), findsOneWidget);
+      await tapText(tester, 'From Studio Mac');
+      expect(find.text('clip.mp4'), findsOneWidget);
+
+      await tapText(tester, 'Sent');
+      expect(find.text('No matches'), findsOneWidget);
+      await tapText(tester, 'All');
+      await tester.enterText(find.byType(TextField), 'notes');
+      await tester.pumpAndSettle();
+      expect(find.text('From Studio Mac'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'nothing');
+      await tester.pumpAndSettle();
+      expect(find.text('No matches'), findsOneWidget);
+    });
+
+    testWidgets('devices can be renamed and distrusted', (tester) async {
+      final fake = FakeEngineRepository(initialDevices: const [_knownStudio]);
+      await start(tester, app(fake), size: phone);
+      await tapText(tester, 'Devices');
+      expect(find.text('cc99aa…00ff11'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Rename Studio Mac'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Edit bay');
+      await tester.pump();
+      await tapText(tester, 'Rename');
+      expect(find.text('Edit bay'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(find.text('Not trusted'), findsOneWidget);
+    });
+
+    testWidgets('dates read naturally', (tester) async {
+      late BuildContext context;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (c) {
+              context = c;
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      final now = DateTime(2026, 3, 9, 0, 30);
+      int at(DateTime d) => d.millisecondsSinceEpoch ~/ 1000;
+      expect(
+        formatWhen(context, at(DateTime(2026, 3, 9, 0, 5)), now: now),
+        'Today, 12:05 AM',
+      );
+      expect(
+        formatWhen(context, at(DateTime(2026, 3, 8, 23, 50)), now: now),
+        'Yesterday, 11:50 PM',
+      );
+      expect(
+        formatWhen(context, at(DateTime(2026, 3, 1, 9)), now: now),
+        startsWith('Mar 1'),
+      );
+    });
+  });
+
+  group('Settings', () {
+    testWidgets('changing settings never restarts the engine', (tester) async {
+      var starts = 0;
+      await start(
+        tester,
+        app(
+          FakeEngineRepository(),
+          bootstrap: (ref) async {
+            starts++;
+            await ref.read(appSettingsProvider.future);
+            return const EngineStartInfo(
+              deviceId: 'd',
+              pubkeyHex: 'aa',
+              port: 1,
+            );
+          },
+        ),
+        size: phone,
+      );
+      await tapText(tester, 'Settings');
+      await tapText(tester, 'Dark');
+      expect(
+        tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+        ThemeMode.dark,
+      );
+      await tapText(tester, 'Accept files from trusted devices');
+      expect(starts, 1);
+    });
+
+    testWidgets('an empty name cannot be saved', (tester) async {
+      final fake = FakeEngineRepository();
+      await start(tester, app(fake), size: phone);
+      await tapText(tester, 'Settings');
+      FilledButton save() =>
+          tester.widget(find.widgetWithText(FilledButton, 'Save'));
+
+      await tester.enterText(find.byType(TextField), '  ');
+      await tester.pump();
+      expect(save().onPressed, isNull);
+
+      await tester.enterText(find.byType(TextField), 'Desk Mac');
+      await tester.pump();
+      await tapText(tester, 'Save');
+      expect(fake.deviceName, 'Desk Mac');
+    });
+
+    testWidgets('technical details open', (tester) async {
+      await start(tester, app(FakeEngineRepository()), size: phone);
+      await tapText(tester, 'Settings');
+      await tapText(tester, 'Technical details');
+      expect(find.text('BLAKE3'), findsOneWidget);
+      expect(find.text('ns_core 0.1.0-fake'), findsOneWidget);
+    });
+
+    testWidgets('a failed start can be retried', (tester) async {
+      var attempts = 0;
+      await start(
+        tester,
+        app(
+          FakeEngineRepository(initialPeers: const [_pixel]),
+          bootstrap: (ref) async {
+            if (attempts++ == 0) throw Exception('port in use');
+            return const EngineStartInfo(
+              deviceId: 'd',
+              pubkeyHex: 'aa',
+              port: 1,
+            );
+          },
+        ),
+        size: phone,
+      );
+      expect(find.textContaining("couldn't start"), findsOneWidget);
+      await tapText(tester, 'Try again');
+      expect(find.textContaining("couldn't start"), findsNothing);
+      expect(find.text('1 device'), findsOneWidget);
+    });
+  });
+
+  group('Pairing', () {
+    testWidgets('shows a QR code and creates a PIN', (tester) async {
+      final fake = FakeEngineRepository();
+      await start(tester, app(fake), size: phone);
+      await tapText(tester, 'Pair');
+      expect(find.text('Pair a device'), findsOneWidget);
+      expect(find.text('Copy link'), findsOneWidget);
+
+      await tapText(tester, 'PIN');
+      await tapText(tester, 'Create PIN');
+      expect(find.byType(CodeDigits), findsOneWidget);
+
+      // Someone else enters it: the PIN is used up and the screen closes.
+      fake.emit(const PeerPairedEvent(peerId: 'x', peerName: 'Galaxy'));
+      await tester.pumpAndSettle();
+      expect(find.text('Paired with Galaxy'), findsOneWidget);
+      expect(find.text('Create PIN'), findsNothing);
+    });
+
+    testWidgets('hosts a hotspot and stops it on leaving', (tester) async {
+      final shim = _FakeDirectLink();
+      await start(
+        tester,
+        app(FakeEngineRepository(), directLink: shim),
+        size: phone,
+      );
+      await tapText(tester, 'Pair');
+      await tapText(tester, 'No Wi-Fi');
+      await tapText(tester, 'Start hotspot');
+      expect(find.text('AndroidShare_Test'), findsOneWidget);
+      expect(find.text('Show pairing code'), findsOneWidget);
+      expect(find.bySemanticsLabel('Wi-Fi QR code'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(shim.stops, 1);
+    });
+
+    testWidgets('a hotspot that starts after leaving is stopped', (
+      tester,
+    ) async {
+      final shim = _FakeDirectLink()..gate = Completer<void>();
+      await start(
+        tester,
+        app(FakeEngineRepository(), directLink: shim),
+        size: phone,
+      );
+      await tapText(tester, 'Pair');
+      await tapText(tester, 'No Wi-Fi');
+      await tapText(tester, 'Start hotspot');
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(shim.stops, 0);
+
+      shim.gate!.complete();
+      await tester.pumpAndSettle();
+      expect(shim.stops, 1);
+    });
+
+    testWidgets('Bluetooth search toggles', (tester) async {
+      final fake = FakeEngineRepository();
+      await start(
+        tester,
+        app(fake, proximity: _FakeProximity(fake)),
+        size: phone,
+      );
+      expect(find.text('Tap to pair'), findsOneWidget);
+      await tapText(tester, 'Search with Bluetooth');
+      expect(find.text('Stop searching'), findsOneWidget);
+    });
+  });
+
+  test('errors are explained in plain language', () {
+    for (final (raw, expected) in [
+      ('AnyhowException(pairing QR code has expired)', 'expired'),
+      ('AnyhowException(SAS verification failed or rejected)', "didn't match"),
+      ('AnyhowException(network transport error: timed out)', "Couldn't reach"),
+      ('AnyhowException(peer not found: abc)', 'no longer nearby'),
+      ('Exception: disk on fire', 'disk on fire'),
+    ]) {
+      expect(describeError(raw), contains(expected));
+      expect(describeError(raw), isNot(contains('Exception')));
     }
   });
 
-  testWidgets(
-    'Nearby screen shows peers and passes WCAG guidelines in light & dark mode',
-    (tester) async {
-      final handle = tester.ensureSemantics();
-      final fake = FakeEngineRepository(
-        initialPeers: const [
-          Peer(
-            id: 'peer1',
-            pubkeyHex: 'bb',
-            name: 'Pixel 9 Pro',
-            model: 'android',
-            addrs: ['192.168.1.20:52188'],
-            trusted: true,
-          ),
-        ],
-      );
-
-      for (final mode in [ThemeMode.light, ThemeMode.dark]) {
-        await tester.pumpWidget(buildTestApp(fake, initialTheme: mode));
-        await tester.pumpAndSettle();
-
-        expect(find.text('Pixel 9 Pro'), findsOneWidget);
-        expect(find.text('Send'), findsOneWidget);
-
-        await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
-        await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
-        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
-        await expectLater(tester, meetsGuideline(textContrastGuideline));
-      }
-      handle.dispose();
-    },
-  );
-
-  testWidgets(
-    'Adaptive layout switches between compact bar and enterprise sidebar',
-    (tester) async {
-      final fake = FakeEngineRepository(
-        initialPeers: const [
-          Peer(
-            id: 'peer1',
-            pubkeyHex: 'bb',
-            name: 'Pixel 9 Pro',
-            model: 'android',
-            addrs: ['192.168.1.20:52188'],
-            trusted: true,
-          ),
-          Peer(
-            id: 'peer2',
-            pubkeyHex: 'cc',
-            name: 'Studio Display Mac',
-            model: 'macos',
-            addrs: ['192.168.1.21:52188'],
-            trusted: false,
-          ),
-        ],
-      );
-
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
-
-      await tester.pumpWidget(buildTestApp(fake));
-      await tester.pumpAndSettle();
-      expect(find.byType(NavigationBar), findsOneWidget);
-      expect(find.text('WORKSPACE'), findsNothing);
-
-      tester.view.physicalSize = const Size(1280, 840);
-      await tester.pumpAndSettle();
-      expect(find.byType(NavigationBar), findsNothing);
-      expect(find.text('WORKSPACE'), findsOneWidget);
-      expect(find.text('Near Share'), findsOneWidget);
-    },
-  );
-
-  testWidgets('SAS ceremony renders 6 keycaps and trusts device', (
-    tester,
-  ) async {
-    final fake = FakeEngineRepository();
-    await tester.pumpWidget(buildTestApp(fake));
-    await tester.pumpAndSettle();
-
-    fake.emit(
-      const SasRequiredEvent(
-        SasPrompt(
-          sessionId: 'sas-1',
-          peerId: 'peer-x',
-          peerName: 'iPhone 16',
-          sasCode: '482 910',
-          isInitiator: true,
-        ),
+  testWidgets('progress bars announce their value', (tester) async {
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: TransferBar(value: 0.4, isSend: true, semanticLabel: 'Sending'),
       ),
     );
-    await tester.pumpAndSettle();
-
-    expect(find.text('Verify security code'), findsOneWidget);
-    expect(find.byType(CryptoDigitKeycaps), findsOneWidget);
-    expect(find.text('482 910'), findsOneWidget);
-
-    await tester.tap(find.text('Codes match'));
-    await tester.pumpAndSettle();
-
-    expect(fake.sasResponses['sas-1'], (matches: true, trust: true));
-  });
-
-  testWidgets(
-    'Incoming offer sheet accepts files and telemetry deck renders sparkline',
-    (tester) async {
-      final fake = FakeEngineRepository();
-      await tester.pumpWidget(buildTestApp(fake));
-      await tester.pumpAndSettle();
-
-      fake.emit(
-        const IncomingOfferEvent(
-          IncomingOffer(
-            transferId: 'offer-1',
-            peerId: 'peer-y',
-            peerName: 'ThinkPad',
-            files: [
-              FileOfferItem(id: 0, name: 'slides.pdf', size: 2048 * 1024),
-            ],
-            totalBytes: 2048 * 1024,
-            peerTrusted: true,
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.text('ThinkPad wants to share'), findsOneWidget);
-      expect(find.text('slides.pdf'), findsOneWidget);
-
-      await tester.tap(find.text('Accept'));
-      await tester.pumpAndSettle();
-
-      expect(fake.offerResponses['offer-1'], isTrue);
-      expect(find.text('BLAKE3'), findsOneWidget);
-
-      fake.emit(
-        const TransferProgressEvent(
-          transferId: 'offer-1',
-          bytesDone: 1024 * 1024,
-          totalBytes: 2048 * 1024,
-          filesDone: 0,
-          totalFiles: 1,
-          speedBps: 12 * 1024 * 1024,
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byType(ThroughputSparkline), findsOneWidget);
-    },
-  );
-
-  testWidgets('History filters, expands file manifest, and Vault pins keys', (
-    tester,
-  ) async {
-    final fake = FakeEngineRepository(
-      initialHistory: const [
-        TransferRecord(
-          id: 'hist-1',
-          peerId: 'peer-1',
-          peerName: 'Studio Mac',
-          direction: 'receive',
-          status: 'completed',
-          createdAtEpochSec: 1700000000,
-          totalBytes: 5 * 1024 * 1024,
-          files: [
-            TransferFile(
-              transferId: 'hist-1',
-              fileId: 0,
-              name: 'clip.mp4',
-              size: 5 * 1024 * 1024,
-              path: '/tmp/clip.mp4',
-              bytesDone: 5 * 1024 * 1024,
-              status: 'completed',
-            ),
-          ],
-        ),
-      ],
-      initialDevices: const [
-        KnownDevice(
-          id: 'abcdef123456',
-          pubkeyHex: 'cc99aa11bb223344556677889900ff11',
-          name: 'Studio Mac',
-          model: 'macos',
-          trusted: true,
-          lastSeenEpochSec: 1700000000,
-        ),
-      ],
+    expect(
+      tester.getSemantics(find.byType(TransferBar)),
+      matchesSemantics(label: 'Sending', value: '40%'),
     );
-
-    await tester.pumpWidget(buildTestApp(fake));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('History'));
-    await tester.pumpAndSettle();
-    expect(find.text('Received from Studio Mac'), findsOneWidget);
-
-    await tester.tap(find.text('Received from Studio Mac'));
-    await tester.pumpAndSettle();
-    expect(find.text('clip.mp4'), findsOneWidget);
-
-    await tester.tap(find.text('Devices'));
-    await tester.pumpAndSettle();
-    expect(find.text('Studio Mac'), findsOneWidget);
-    expect(find.textContaining('ed25519:cc99'), findsOneWidget);
-  });
-
-  testWidgets('Settings switches visual theme cards and expands diagnostics', (
-    tester,
-  ) async {
-    final fake = FakeEngineRepository();
-    await tester.pumpWidget(buildTestApp(fake));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Settings'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Dark'));
-    await tester.pumpAndSettle();
-
-    final materialApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
-    expect(materialApp.themeMode, ThemeMode.dark);
-
-    await tester.scrollUntilVisible(
-      find.text('Engine & thermal diagnostics'),
-      180,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Engine & thermal diagnostics'));
-    await tester.pumpAndSettle();
-    expect(find.text('Thermal backpressure guardrail'), findsOneWidget);
-  });
-
-  testWidgets(
-    'Nearby screen handles 2.0x text scaling & reduced motion cleanly',
-    (tester) async {
-      final fake = FakeEngineRepository(
-        initialPeers: const [
-          Peer(
-            id: 'peer1',
-            pubkeyHex: 'bb',
-            name: 'Pixel 9 Pro',
-            model: 'android',
-            addrs: ['192.168.1.20:52188'],
-            trusted: true,
-          ),
-        ],
-      );
-
-      await tester.pumpWidget(
-        MediaQuery(
-          data: const MediaQueryData(
-            textScaler: TextScaler.linear(2.0),
-            disableAnimations: true,
-          ),
-          child: buildTestApp(fake),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.text('Pixel 9 Pro'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets('Connection Studio renders QR pass and generates 6-keycap PIN', (
-    tester,
-  ) async {
-    final fake = FakeEngineRepository();
-    await tester.pumpWidget(buildTestApp(fake));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byTooltip('Pair via QR or PIN'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Pair device'), findsOneWidget);
-    expect(find.text('Copy URI'), findsOneWidget);
-
-    await tester.tap(find.text('6-Digit PIN'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Generate 6-digit PIN'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('731 592'), findsOneWidget);
-    expect(find.text('Stop PIN window'), findsOneWidget);
-  });
-
-  testWidgets('No Router tab hosts LocalOnlyHotspot and renders hotspot QR', (
-    tester,
-  ) async {
-    final fake = FakeEngineRepository();
-    await tester.pumpWidget(
-      buildTestApp(fake, directLink: _FakeAndroidDirectLinkShim()),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byTooltip('Pair via QR or PIN'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('No Router'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Start Local Hotspot'), findsOneWidget);
-    await tester.tap(find.text('Start Local Hotspot'));
-    await tester.pumpAndSettle();
-
-    expect(find.textContaining('AndroidShare_Test'), findsOneWidget);
-    expect(find.text('Show Wi-Fi Join QR'), findsOneWidget);
-    expect(find.text('Stop Hotspot'), findsOneWidget);
-  });
-
-  testWidgets('Nearby screen toggles BLE proximity scan and shows NFC button', (
-    tester,
-  ) async {
-    final fake = FakeEngineRepository();
-    await tester.pumpWidget(
-      buildTestApp(fake, proximity: _FakeProximityShim(fake)),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('BLE Proximity (30s)'), findsOneWidget);
-    expect(find.text('Tap NFC'), findsOneWidget);
-
-    await tester.tap(find.text('BLE Proximity (30s)'));
-    await tester.pumpAndSettle();
-    expect(find.text('Stop BLE Scan'), findsOneWidget);
+    handle.dispose();
   });
 }
 
-class _FakeProximityShim extends ProximityShim {
-  _FakeProximityShim(super.repo);
+/// Finishes a transfer before `sendFiles` returns its ID.
+class _InstantRepository extends FakeEngineRepository {
+  @override
+  Future<String> sendFiles({
+    required String peerId,
+    required List<String> filePaths,
+  }) async {
+    emit(
+      const TransferFinishedEvent(transferId: 'instant', status: 'completed'),
+    );
+    await Future<void>.value();
+    await Future<void>.value();
+    return 'instant';
+  }
+}
+
+class _FakeProximity extends ProximityShim {
+  _FakeProximity(super.repo);
 
   @override
   Future<ProximityCapabilities> capabilities() async =>
@@ -432,7 +754,10 @@ class _FakeProximityShim extends ProximityShim {
   Future<void> startNfcRead() async {}
 }
 
-class _FakeAndroidDirectLinkShim extends DirectLinkShim {
+class _FakeDirectLink extends DirectLinkShim {
+  int stops = 0;
+  Completer<void>? gate;
+
   @override
   Future<DirectLinkCapabilities> capabilities() async =>
       const DirectLinkCapabilities(
@@ -443,28 +768,30 @@ class _FakeAndroidDirectLinkShim extends DirectLinkShim {
       );
 
   @override
-  Future<DirectLinkHostSession> startLocalHotspot() async =>
-      const DirectLinkHostSession(
-        mode: 'hotspot',
-        ssid: 'AndroidShare_Test',
-        psk: 'test-pass-1234',
-        gateway: '192.168.43.1',
-      );
+  Future<DirectLinkHostSession> startLocalHotspot() async {
+    await gate?.future;
+    return const DirectLinkHostSession(
+      mode: 'hotspot',
+      ssid: 'AndroidShare_Test',
+      psk: 'test-pass-1234',
+      gateway: '192.168.43.1',
+    );
+  }
 
   @override
-  Future<void> stopLocalHotspot() async {}
+  Future<void> stopLocalHotspot() async => stops++;
 }
 
-class _FakeSettingsNotifier extends AppSettingsNotifier {
-  _FakeSettingsNotifier({this.initialTheme = ThemeMode.light});
+class _FakeSettings extends AppSettingsNotifier {
+  _FakeSettings(this.theme);
 
-  final ThemeMode initialTheme;
+  final ThemeMode theme;
 
   @override
   Future<AppSettings> build() async => AppSettings(
     deviceName: 'MacBook Test',
     autoAcceptTrusted: false,
     downloadDir: '/tmp/NearShare',
-    themeMode: initialTheme,
+    themeMode: theme,
   );
 }

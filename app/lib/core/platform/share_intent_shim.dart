@@ -31,6 +31,20 @@ class ShareIntentShim {
     });
   }
 
+  /// Closes descriptors for items the user decided not to send.
+  Future<void> closeFds(List<SharedFdItem> items) async {
+    if (items.isEmpty) return;
+    try {
+      await _channel.invokeMethod<void>('closeFds', {
+        'fds': items.map((i) => i.fd).toList(growable: false),
+      });
+    } on MissingPluginException {
+      // Only Android hands out descriptors.
+    } on PlatformException catch (e) {
+      _log.warning('Failed to close shared files: ${e.message}');
+    }
+  }
+
   /// Fetch any share payload that launched the app cold.
   Future<List<SharedFdItem>> consumeInitialSharedFds() async {
     try {

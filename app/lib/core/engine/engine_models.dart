@@ -179,12 +179,19 @@ class ActiveTransfer {
     required this.totalFiles,
     required this.speedBps,
     required this.status,
+    this.isSend = true,
     this.speedSamples = const [],
     this.error,
   });
 
+  /// Shown until the peer's real name is known.
+  static const String unknownPeer = 'Nearby device';
+
   final String transferId;
   final String peerName;
+
+  /// Whether this device is the sender.
+  final bool isSend;
   final int bytesDone;
   final int totalBytes;
   final int filesDone;
@@ -194,8 +201,16 @@ class ActiveTransfer {
   final List<double> speedSamples;
   final String? error;
 
-  double get fraction =>
-      totalBytes > 0 ? (bytesDone / totalBytes).clamp(0, 1) : 1;
+  /// Progress in `[0, 1]`. Unknown totals read as 0 until the transfer is done.
+  double get fraction => totalBytes > 0
+      ? (bytesDone / totalBytes).clamp(0.0, 1.0)
+      : (status == 'completed' ? 1 : 0);
+
+  /// Estimated time left, or `null` when it cannot be known yet.
+  Duration? get timeLeft {
+    if (isTerminal || speedBps <= 0 || totalBytes <= bytesDone) return null;
+    return Duration(seconds: ((totalBytes - bytesDone) / speedBps).ceil());
+  }
 
   bool get isTerminal =>
       status == 'completed' ||
@@ -204,6 +219,8 @@ class ActiveTransfer {
       status == 'rejected';
 
   ActiveTransfer copyWith({
+    String? peerName,
+    bool? isSend,
     int? bytesDone,
     int? totalBytes,
     int? filesDone,
@@ -215,7 +232,8 @@ class ActiveTransfer {
   }) {
     return ActiveTransfer(
       transferId: transferId,
-      peerName: peerName,
+      peerName: peerName ?? this.peerName,
+      isSend: isSend ?? this.isSend,
       bytesDone: bytesDone ?? this.bytesDone,
       totalBytes: totalBytes ?? this.totalBytes,
       filesDone: filesDone ?? this.filesDone,
@@ -337,6 +355,27 @@ class QrPairOutcome {
 
   final Peer peer;
   final HotspotCredentials? hotspot;
+}
+
+/// What a pairing link claims, read before the user agrees to pair.
+///
+/// [name] and [model] are whatever the link's author chose. Only [id] is
+/// checked against the key that pairing would trust.
+@immutable
+class PairingPreview {
+  const PairingPreview({
+    required this.id,
+    required this.name,
+    required this.model,
+    this.hotspotSsid,
+  });
+
+  final String id;
+  final String name;
+  final String model;
+
+  /// Wi-Fi network the link asks this device to join, if any.
+  final String? hotspotSsid;
 }
 
 /// BLE/NFC proximity constants exported from Rust as a single source of truth.

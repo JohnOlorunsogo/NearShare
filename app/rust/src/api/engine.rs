@@ -208,6 +208,14 @@ pub struct QrPairOutcomeDto {
     pub hotspot: Option<HotspotCredentialsDto>,
 }
 
+/// What a pairing link claims, read before the user agrees to pair.
+pub struct PairingPreviewDto {
+    pub id: String,
+    pub name: String,
+    pub model: String,
+    pub hotspot_ssid: Option<String>,
+}
+
 /// Active 6-digit PIN pairing window info.
 pub struct PinPairingDto {
     pub pin: String,
@@ -406,9 +414,16 @@ pub async fn subscribe_events(sink: StreamSink<EngineEventDto>) -> Result<()> {
     let engine = current_engine().await?;
     let mut rx = engine.subscribe();
     tokio::spawn(async move {
-        while let Ok(ev) = rx.recv().await {
-            if sink.add(map_event(ev)).is_err() {
-                break;
+        loop {
+            match rx.recv().await {
+                Ok(ev) => {
+                    if sink.add(map_event(ev)).is_err() {
+                        break;
+                    }
+                }
+                // A slow UI only loses the oldest events; keep streaming.
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             }
         }
     });
@@ -516,6 +531,20 @@ pub async fn pair_from_qr(uri: String, trust: bool) -> Result<PeerDto> {
     let engine = current_engine().await?;
     let peer = engine.pair_from_qr(&uri, trust).await?;
     Ok(peer.into())
+}
+
+/// Read a pairing link without pairing, trusting or saving anything.
+pub async fn preview_pairing_uri(uri: String) -> Result<PairingPreviewDto> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let preview = ns_core::preview_pairing_uri(&uri, now)?;
+    Ok(PairingPreviewDto {
+        id: preview.id.to_string(),
+        name: preview.name,
+        model: preview.model,
+        hotspot_ssid: preview.hotspot_ssid,
+    })
 }
 
 pub async fn pair_from_qr_detailed(uri: String, trust: bool) -> Result<QrPairOutcomeDto> {

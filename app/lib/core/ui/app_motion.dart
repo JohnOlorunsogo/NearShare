@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lottie/lottie.dart';
 
-import 'prism_tokens.dart';
+import 'app_colors.dart';
 
 /// Centralized motion tokens and reduced-motion helpers for Near Share.
 abstract final class AppMotion {
@@ -32,95 +32,6 @@ abstract final class AppMotion {
       return Duration.zero;
     }
     return base;
-  }
-
-  /// Computes a capped stagger delay (`35ms` per item, up to 6 items).
-  static Duration staggerDelay(BuildContext context, int index) {
-    if (MediaQuery.disableAnimationsOf(context)) {
-      return Duration.zero;
-    }
-    final clamped = index.clamp(0, 6);
-    return Duration(milliseconds: clamped * 35);
-  }
-}
-
-/// Animates its [child] into view with a subtle upward slide and opacity fade
-/// without causing layout shifts.
-class FadeSlideEntrance extends StatefulWidget {
-  /// Creates a [FadeSlideEntrance].
-  const FadeSlideEntrance({
-    required this.child,
-    this.delay = Duration.zero,
-    this.offsetY = 10,
-    super.key,
-  });
-
-  /// Widget to reveal.
-  final Widget child;
-
-  /// Optional stagger delay before starting the entrance animation.
-  final Duration delay;
-
-  /// Initial vertical pixel translation before settling to zero.
-  final double offsetY;
-
-  @override
-  State<FadeSlideEntrance> createState() => _FadeSlideEntranceState();
-}
-
-class _FadeSlideEntranceState extends State<FadeSlideEntrance>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: AppMotion.emphasized,
-  );
-  late final Animation<double> _curved = CurvedAnimation(
-    parent: _controller,
-    curve: AppMotion.enterCurve,
-  );
-  bool _started = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_started) return;
-    _started = true;
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _controller.value = 1;
-      return;
-    }
-    final wait = widget.delay;
-    if (wait == Duration.zero) {
-      _controller.forward();
-    } else {
-      Future<void>.delayed(wait, () {
-        if (mounted) _controller.forward();
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _curved,
-      child: widget.child,
-      builder: (context, child) {
-        final t = _curved.value;
-        return Opacity(
-          opacity: t.clamp(0.0, 1.0),
-          child: Transform.translate(
-            offset: Offset(0, (1 - t) * widget.offsetY),
-            child: child,
-          ),
-        );
-      },
-    );
   }
 }
 
@@ -169,9 +80,9 @@ class _PressableScaleState extends State<PressableScale> {
 /// Plays a bundled Lottie `.json` vector animation cleanly on mount, state
 /// updates ([trigger]), or user tap while respecting system reduced-motion
 /// preferences and settling onto a balanced resting frame.
-class PrismLottie extends StatefulWidget {
-  /// Creates a [PrismLottie] player.
-  const PrismLottie({
+class MotionClip extends StatefulWidget {
+  /// Creates a [MotionClip] player.
+  const MotionClip({
     required this.assetPath,
     this.width = 72,
     this.height = 72,
@@ -197,10 +108,10 @@ class PrismLottie extends StatefulWidget {
   final double restProgress;
 
   @override
-  State<PrismLottie> createState() => _PrismLottieState();
+  State<MotionClip> createState() => _MotionClipState();
 }
 
-class _PrismLottieState extends State<PrismLottie>
+class _MotionClipState extends State<MotionClip>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
@@ -209,7 +120,7 @@ class _PrismLottieState extends State<PrismLottie>
   bool _loaded = false;
 
   @override
-  void didUpdateWidget(covariant PrismLottie oldWidget) {
+  void didUpdateWidget(covariant MotionClip oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (_loaded && oldWidget.trigger != widget.trigger) {
       _playSweep();
@@ -270,85 +181,79 @@ class _PrismLottieState extends State<PrismLottie>
   }
 }
 
-/// Smoothly interpolates determinate or indeterminate transfer progress bars
-/// with the signature Sonic Indigo -> Cyan -> Emerald prism gradient.
-class AnimatedProgressBar extends StatelessWidget {
-  /// Creates an [AnimatedProgressBar].
-  const AnimatedProgressBar({
+/// A transfer's progress. The filled part takes the sender's colour and runs
+/// toward the receiver, whose colour waits at the far end.
+class TransferBar extends StatelessWidget {
+  const TransferBar({
     required this.value,
+    required this.isSend,
     required this.semanticLabel,
     this.color,
-    this.usePrismGradient = true,
     this.height = 8,
     super.key,
   });
 
-  /// Progress fraction in `[0.0, 1.0]`, or `null` when indeterminate.
+  /// Progress in `[0, 1]`, or `null` when it is not known yet.
   final double? value;
-
-  /// Screen reader description of the current progress.
+  final bool isSend;
   final String semanticLabel;
 
-  /// Optional solid bar color override when [usePrismGradient] is false.
+  /// Solid override for finished or failed transfers.
   final Color? color;
-
-  /// Whether to paint the active fill with [PrismTokens.prismGradient].
-  final bool usePrismGradient;
-
-  /// Height of the rounded progress track.
   final double height;
 
   @override
   Widget build(BuildContext context) {
-    final prism = context.prism;
-    final activeColor = color ?? prism.brand;
+    final c = context.colors;
+    final from = color ?? c.forDirection(isSend: isSend);
+    final to = color ?? c.forDirection(isSend: !isSend);
+    final radius = BorderRadius.circular(height);
 
-    if (value == null) {
-      return Semantics(
-        label: semanticLabel,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(height),
-          child: LinearProgressIndicator(
-            minHeight: height,
-            color: activeColor,
-            backgroundColor: prism.surface3,
-          ),
-        ),
-      );
-    }
-
-    final duration = AppMotion.duration(context, AppMotion.medium);
     return Semantics(
       label: semanticLabel,
-      child: TweenAnimationBuilder<double>(
-        tween: Tween<double>(end: value!.clamp(0.0, 1.0)),
-        duration: duration,
-        curve: AppMotion.enterCurve,
-        builder: (context, animatedValue, _) {
-          return Container(
-            height: height,
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: prism.surface3,
-              borderRadius: BorderRadius.circular(height),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: FractionallySizedBox(
-                widthFactor: animatedValue,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: usePrismGradient ? prism.prismGradient : null,
-                    color: usePrismGradient ? null : activeColor,
-                    borderRadius: BorderRadius.circular(height),
-                  ),
-                  child: SizedBox(height: height, width: double.infinity),
+      value: value == null ? null : '${(value! * 100).round()}%',
+      child: SizedBox(
+        height: height,
+        width: double.infinity,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: c.raised,
+                  borderRadius: radius,
                 ),
               ),
             ),
-          );
-        },
+            if (value != null)
+              TweenAnimationBuilder<double>(
+                tween: Tween(end: value!.clamp(0.0, 1.0)),
+                duration: AppMotion.duration(context, AppMotion.medium),
+                curve: AppMotion.enterCurve,
+                builder: (context, t, _) => FractionallySizedBox(
+                  alignment: AlignmentDirectional.centerStart,
+                  widthFactor: t,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: radius,
+                      gradient: LinearGradient(
+                        colors: [from, Color.lerp(from, to, t * t)!],
+                      ),
+                    ),
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+            PositionedDirectional(
+              end: 0,
+              top: 0,
+              child: DecoratedBox(
+                decoration: BoxDecoration(shape: BoxShape.circle, color: to),
+                child: SizedBox.square(dimension: height),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

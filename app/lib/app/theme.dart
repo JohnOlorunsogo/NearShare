@@ -1,230 +1,151 @@
 import 'package:flutter/material.dart';
 
-import '../core/ui/prism_tokens.dart';
+import '../core/ui/app_colors.dart';
+import '../core/ui/app_layout.dart';
+import '../core/ui/app_typography.dart';
 
-/// Enterprise "Prism Mesh" light and obsidian-dark themes for Near Share.
-///
-/// Maps explicit contrast-checked [PrismTokens] across Material 3 components
-/// rather than relying on auto-generated seed palettes.
+/// Builds the light and dark themes from [AppColors].
 abstract final class AppTheme {
-  /// Builds the Slate & Sonic Indigo light [ThemeData].
-  static ThemeData light() => _build(PrismTokens.light);
+  static ThemeData light() => _build(AppColors.light);
+  static ThemeData dark() => _build(AppColors.dark);
 
-  /// Builds the Deep Obsidian & Luminous Indigo dark [ThemeData].
-  static ThemeData dark() => _build(PrismTokens.dark);
-
-  static ThemeData _build(PrismTokens prism) {
-    final brightness = prism.isDark ? Brightness.dark : Brightness.light;
-    final scheme = ColorScheme(
+  static ThemeData _build(AppColors c) {
+    final brightness = c.isDark ? Brightness.dark : Brightness.light;
+    // Through ThemeData first, so component styles also get the platform font.
+    final text = ThemeData(
       brightness: brightness,
-      primary: prism.brand,
-      onPrimary: prism.onBrand,
-      primaryContainer: prism.brandSoft,
-      onPrimaryContainer: prism.isDark ? prism.inkPrimary : prism.brand,
-      secondary: prism.signalActive,
-      onSecondary: const Color(0xFFFFFFFF),
-      secondaryContainer: prism.signalActiveSoft,
-      onSecondaryContainer: prism.isDark
-          ? prism.inkPrimary
-          : prism.signalActive,
-      tertiary: prism.signalTrust,
-      onTertiary: const Color(0xFFFFFFFF),
-      tertiaryContainer: prism.signalTrustSoft,
-      onTertiaryContainer: prism.isDark ? prism.inkPrimary : prism.signalTrust,
-      error: prism.signalDanger,
-      onError: const Color(0xFFFFFFFF),
-      errorContainer: prism.signalDangerSoft,
-      onErrorContainer: prism.isDark ? prism.inkPrimary : prism.signalDanger,
-      surface: prism.canvas,
-      onSurface: prism.inkPrimary,
-      onSurfaceVariant: prism.inkSecondary,
-      surfaceContainerLowest: prism.surface1,
-      surfaceContainerLow: prism.surface1,
-      surfaceContainer: prism.surface2,
-      surfaceContainerHigh: prism.surface3,
-      surfaceContainerHighest: prism.surface3,
-      outline: prism.borderStrong,
-      outlineVariant: prism.borderSubtle,
-    );
+      textTheme: AppTypography.textTheme(ink: c.ink, soft: c.inkSoft),
+    ).textTheme;
+    const buttonPadding = EdgeInsets.symmetric(horizontal: 20, vertical: 12);
+    const buttonSize = Size(48, 48);
 
     return ThemeData(
-      useMaterial3: true,
       brightness: brightness,
-      colorScheme: scheme,
-      scaffoldBackgroundColor: prism.canvas,
-      extensions: <ThemeExtension<dynamic>>[prism],
+      colorScheme: ColorScheme(
+        brightness: brightness,
+        primary: c.self,
+        onPrimary: c.onSelf,
+        primaryContainer: c.selfSoft,
+        onPrimaryContainer: c.ink,
+        secondary: c.peer,
+        onSecondary: c.onSelf,
+        secondaryContainer: c.raised,
+        onSecondaryContainer: c.ink,
+        tertiary: c.trust,
+        onTertiary: c.onSelf,
+        tertiaryContainer: c.trustSoft,
+        onTertiaryContainer: c.ink,
+        error: c.danger,
+        onError: c.onSelf,
+        errorContainer: c.dangerSoft,
+        onErrorContainer: c.ink,
+        surface: c.canvas,
+        onSurface: c.ink,
+        onSurfaceVariant: c.inkSoft,
+        surfaceContainerLowest: c.surface,
+        surfaceContainerLow: c.surface,
+        surfaceContainer: c.inset,
+        surfaceContainerHigh: c.raised,
+        surfaceContainerHighest: c.raised,
+        outline: c.lineStrong,
+        outlineVariant: c.line,
+      ),
+      scaffoldBackgroundColor: c.canvas,
+      extensions: [c],
+      textTheme: text,
       materialTapTargetSize: MaterialTapTargetSize.padded,
       visualDensity: VisualDensity.standard,
-      appBarTheme: AppBarTheme(
-        backgroundColor: prism.canvas,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        centerTitle: false,
-        iconTheme: IconThemeData(color: prism.inkPrimary, size: 20),
-        titleTextStyle: TextStyle(
-          color: prism.inkPrimary,
-          fontSize: 22,
-          fontWeight: FontWeight.w800,
-          letterSpacing: -0.5,
-        ),
-      ),
-      cardTheme: CardThemeData(
-        elevation: 0,
-        color: prism.surface1,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: prism.borderSubtle),
-        ),
-        margin: EdgeInsets.zero,
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: prism.surface1,
-        surfaceTintColor: Colors.transparent,
-        indicatorColor: prism.brandSoft,
-        height: 68,
-        iconTheme: WidgetStateProperty.resolveWith((states) {
-          final selected = states.contains(WidgetState.selected);
-          return IconThemeData(
-            size: 20,
-            color: selected ? prism.brand : prism.inkMuted,
-          );
-        }),
-        labelTextStyle: WidgetStateProperty.resolveWith((states) {
-          final selected = states.contains(WidgetState.selected);
-          return TextStyle(
-            fontSize: 12,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? prism.inkPrimary : prism.inkMuted,
-          );
-        }),
-      ),
-      navigationRailTheme: NavigationRailThemeData(
-        backgroundColor: prism.surface1,
-        indicatorColor: prism.brandSoft,
-        selectedIconTheme: IconThemeData(color: prism.brand, size: 20),
-        unselectedIconTheme: IconThemeData(color: prism.inkMuted, size: 20),
-        selectedLabelTextStyle: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          color: prism.inkPrimary,
-        ),
-        unselectedLabelTextStyle: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w500,
-          color: prism.inkMuted,
-        ),
-      ),
+      focusColor: c.self.withValues(alpha: 0.22),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(13),
-          ),
-          textStyle: const TextStyle(
-            fontWeight: FontWeight.w700,
-            fontSize: 13.5,
-            letterSpacing: -0.1,
-          ),
+          minimumSize: buttonSize,
+          padding: buttonPadding,
+          shape: const StadiumBorder(),
+          textStyle: text.labelLarge,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          foregroundColor: prism.inkPrimary,
-          backgroundColor: prism.surface1,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          side: BorderSide(color: prism.borderStrong),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(13),
-          ),
-          textStyle: const TextStyle(
-            fontWeight: FontWeight.w600,
-            fontSize: 13.5,
-          ),
+          minimumSize: buttonSize,
+          padding: buttonPadding,
+          foregroundColor: c.ink,
+          side: BorderSide(color: c.lineStrong),
+          shape: const StadiumBorder(),
+          textStyle: text.labelLarge,
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
+          minimumSize: buttonSize,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          foregroundColor: c.self,
+          shape: const StadiumBorder(),
+          textStyle: text.labelLarge,
         ),
       ),
       iconButtonTheme: IconButtonThemeData(
-        style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-      ),
-      chipTheme: ChipThemeData(
-        backgroundColor: prism.surface1,
-        selectedColor: prism.brandSoft,
-        side: BorderSide(color: prism.borderSubtle),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        labelStyle: TextStyle(
-          fontSize: 12.5,
-          fontWeight: FontWeight.w600,
-          color: prism.inkPrimary,
-        ),
+        style: IconButton.styleFrom(minimumSize: buttonSize, iconSize: 20),
       ),
       inputDecorationTheme: InputDecorationTheme(
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(13),
-          borderSide: BorderSide(color: prism.borderSubtle),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(13),
-          borderSide: BorderSide(color: prism.borderSubtle),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(13),
-          borderSide: BorderSide(color: prism.brand, width: 1.8),
-        ),
         filled: true,
-        fillColor: prism.isDark ? prism.surface2 : prism.surface1,
-        labelStyle: TextStyle(color: prism.inkSecondary, fontSize: 14),
-        hintStyle: TextStyle(color: prism.inkMuted, fontSize: 13.5),
-        helperStyle: TextStyle(color: prism.inkMuted, fontSize: 12),
+        fillColor: c.inset,
+        border: _inputBorder(Colors.transparent),
+        enabledBorder: _inputBorder(Colors.transparent),
+        focusedBorder: _inputBorder(c.self, 2),
+        errorBorder: _inputBorder(c.danger),
+        focusedErrorBorder: _inputBorder(c.danger, 2),
+        labelStyle: text.bodyMedium?.copyWith(color: c.inkMuted),
+        hintStyle: text.bodyMedium?.copyWith(color: c.inkMuted),
+        helperStyle: text.bodySmall?.copyWith(color: c.inkMuted),
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 14,
+          horizontal: 18,
+          vertical: 16,
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: prism.surface1,
+        backgroundColor: c.surface,
         surfaceTintColor: Colors.transparent,
+        titleTextStyle: text.titleLarge,
+        contentTextStyle: text.bodyMedium,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: BorderSide(color: prism.borderStrong),
+          borderRadius: BorderRadius.circular(AppRadius.sheet),
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: prism.surface1,
+        backgroundColor: c.surface,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
-          side: BorderSide(color: prism.borderSubtle),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(AppRadius.sheet),
+          ),
         ),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: prism.isDark
-            ? prism.surface3
-            : const Color(0xFF0F172A),
-        contentTextStyle: const TextStyle(
-          color: Color(0xFFF8FAFC),
-          fontSize: 13.5,
+        backgroundColor: c.isDark ? c.raised : c.ink,
+        contentTextStyle: text.bodyMedium?.copyWith(
+          color: AppColors.dark.ink,
           fontWeight: FontWeight.w500,
         ),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.row),
+        ),
       ),
-      dividerTheme: DividerThemeData(
-        color: prism.borderSubtle,
-        thickness: 1,
-        space: 1,
+      switchTheme: SwitchThemeData(
+        trackOutlineColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? c.self : c.lineStrong,
+        ),
       ),
+      dividerTheme: DividerThemeData(color: c.line, thickness: 1, space: 1),
+      progressIndicatorTheme: ProgressIndicatorThemeData(color: c.self),
     );
   }
+
+  static OutlineInputBorder _inputBorder(Color color, [double width = 1]) =>
+      OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppRadius.row),
+        borderSide: color == Colors.transparent
+            ? BorderSide.none
+            : BorderSide(color: color, width: width),
+      );
 }

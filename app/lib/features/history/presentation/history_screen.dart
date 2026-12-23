@@ -3,20 +3,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/engine/engine_models.dart';
 import '../../../core/engine/engine_providers.dart';
+import '../../../core/ui/app_colors.dart';
 import '../../../core/ui/app_components.dart';
 import '../../../core/ui/app_icons.dart';
 import '../../../core/ui/app_layout.dart';
 import '../../../core/ui/app_motion.dart';
-import '../../../core/ui/app_typography.dart';
-import '../../../core/ui/prism_tokens.dart';
+import '../../transfer/presentation/transfers_screen.dart'
+    show transferStatusTag;
 
-enum _HistoryFilter { all, received, sent }
+enum _Filter { all, received, sent }
 
-/// Audit-grade offline transfer ledger featuring volume summary metrics,
-/// instant peer/filename search, sliding direction filters, and expandable
-/// duotone file manifests.
+/// Past transfers, searchable by device or file name.
 class HistoryScreen extends ConsumerStatefulWidget {
-  /// Creates a [HistoryScreen].
   const HistoryScreen({super.key});
 
   @override
@@ -24,367 +22,196 @@ class HistoryScreen extends ConsumerStatefulWidget {
 }
 
 class _HistoryScreenState extends ConsumerState<HistoryScreen> {
-  _HistoryFilter _filter = _HistoryFilter.all;
-  final _searchController = TextEditingController();
-  String _query = '';
+  final _search = TextEditingController();
+  _Filter _filter = _Filter.all;
 
   @override
   void dispose() {
-    _searchController.dispose();
+    _search.dispose();
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final historyAsync = ref.watch(historyProvider);
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('History'),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: IconButton(
-              tooltip: 'Refresh history',
-              onPressed: () => ref.invalidate(historyProvider),
-              icon: const Icon(AppIcons.refresh, size: 19),
-            ),
-          ),
-        ],
-      ),
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final padding = AppSpacing.pagePaddingForWidth(constraints.maxWidth);
-          return ResponsivePageBody(
-            maxWidth: 880,
-            child: historyAsync.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => Center(
-                child: Padding(
-                  padding: padding,
-                  child: Text('Error loading history: $err'),
-                ),
-              ),
-              data: (items) {
-                if (items.isEmpty) {
-                  return Padding(
-                    padding: padding,
-                    child: const IllustratedEmptyState(
-                      illustrationAsset: AppAssets.illustHistory,
-                      title: 'No past transfers yet',
-                      description:
-                          'Completed and interrupted QUIC sessions are logged '
-                          'locally in SQLite with BLAKE3 integrity metadata.',
-                    ),
-                  );
-                }
-
-                final filtered = _applyFilters(items);
-                return ListView(
-                  padding: padding,
-                  children: [
-                    FadeSlideEntrance(child: _LedgerSummaryRow(records: items)),
-                    const SizedBox(height: 16),
-                    _LedgerControlsBar(
-                      searchController: _searchController,
-                      query: _query,
-                      filter: _filter,
-                      onQueryChanged: (v) => setState(() => _query = v),
-                      onFilterChanged: (next) => setState(() => _filter = next),
-                    ),
-                    const SizedBox(height: 18),
-                    const SectionHeader(title: 'Audit log'),
-                    if (filtered.isEmpty)
-                      const IllustratedEmptyState(
-                        illustrationAsset: AppAssets.illustHistory,
-                        title: 'No matching records',
-                        description:
-                            'Adjust your search filter or direction tab.',
-                      )
-                    else
-                      ...List<Widget>.generate(filtered.length, (index) {
-                        final record = filtered[index];
-                        return Padding(
-                          key: ValueKey<String>(record.id),
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: FadeSlideEntrance(
-                            delay: AppMotion.staggerDelay(context, index),
-                            child: _HistoryRecordCard(record: record),
-                          ),
-                        );
-                      }),
-                  ],
-                );
-              },
-            ),
-          );
-        },
-      ),
-    );
+  bool _matches(TransferRecord r) {
+    final isSend = r.direction == 'send';
+    if (_filter == _Filter.sent && !isSend) return false;
+    if (_filter == _Filter.received && isSend) return false;
+    final q = _search.text.trim().toLowerCase();
+    return q.isEmpty ||
+        r.peerName.toLowerCase().contains(q) ||
+        r.files.any((f) => f.name.toLowerCase().contains(q));
   }
-
-  List<TransferRecord> _applyFilters(List<TransferRecord> items) {
-    final q = _query.trim().toLowerCase();
-    return items
-        .where((r) {
-          final matchesDir = switch (_filter) {
-            _HistoryFilter.all => true,
-            _HistoryFilter.received => r.direction != 'send',
-            _HistoryFilter.sent => r.direction == 'send',
-          };
-          if (!matchesDir) return false;
-          if (q.isEmpty) return true;
-          if (r.peerName.toLowerCase().contains(q)) return true;
-          return r.files.any((f) => f.name.toLowerCase().contains(q));
-        })
-        .toList(growable: false);
-  }
-}
-
-class _LedgerSummaryRow extends StatelessWidget {
-  const _LedgerSummaryRow({required this.records});
-
-  final List<TransferRecord> records;
 
   @override
   Widget build(BuildContext context) {
-    final prism = context.prism;
-    final totalBytes = records.fold<int>(0, (sum, r) => sum + r.totalBytes);
-    final receivedCount = records.where((r) => r.direction != 'send').length;
-    final sentCount = records.where((r) => r.direction == 'send').length;
-
-    return Row(
+    final history = ref.watch(historyProvider);
+    return AppPage(
+      title: 'History',
       children: [
-        Expanded(
-          child: PrismCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'TOTAL VOLUME',
-                  style: AppTypography.overline(prism.inkMuted),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  formatBytes(totalBytes),
-                  style: AppTypography.mono(
-                    color: prism.brand,
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ],
-            ),
+        history.when(
+          loading: () => const LoadingBlock(),
+          error: (e, _) => ErrorNotice(
+            message: "Couldn't load your history. ${describeError(e)}",
+            actionLabel: 'Try again',
+            onAction: () => ref.invalidate(historyProvider),
           ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: PrismCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('RECEIVED', style: AppTypography.overline(prism.inkMuted)),
-                const SizedBox(height: 4),
-                Text(
-                  '$receivedCount',
-                  style: AppTypography.mono(
-                    color: prism.signalTrust,
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: PrismCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('SENT', style: AppTypography.overline(prism.inkMuted)),
-                const SizedBox(height: 4),
-                Text(
-                  '$sentCount',
-                  style: AppTypography.mono(
-                    color: prism.signalActive,
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          data: (records) => records.isEmpty
+              ? const EmptyState(
+                  illustration: AppAssets.illustHistory,
+                  title: 'No transfers yet',
+                  description:
+                      'Everything you send or receive is listed here. The list '
+                      'stays on this device.',
+                )
+              : _buildList(context, records),
         ),
       ],
     );
   }
-}
 
-class _LedgerControlsBar extends StatelessWidget {
-  const _LedgerControlsBar({
-    required this.searchController,
-    required this.query,
-    required this.filter,
-    required this.onQueryChanged,
-    required this.onFilterChanged,
-  });
+  Widget _buildList(BuildContext context, List<TransferRecord> records) {
+    final text = Theme.of(context).textTheme;
+    final shown = records.where(_matches).toList(growable: false);
 
-  final TextEditingController searchController;
-  final String query;
-  final _HistoryFilter filter;
-  final ValueChanged<String> onQueryChanged;
-  final ValueChanged<_HistoryFilter> onFilterChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final prism = context.prism;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SlidingSegmentedControl<_HistoryFilter>(
-          selected: filter,
-          onChanged: onFilterChanged,
-          segments: const [
-            SlidingSegment<_HistoryFilter>(
-              value: _HistoryFilter.all,
+        SlidingTabs<_Filter>(
+          selected: _filter,
+          onChanged: (f) => setState(() => _filter = f),
+          options: const [
+            TabOption(
+              value: _Filter.all,
               label: 'All',
               icon: AppIcons.transfers,
             ),
-            SlidingSegment<_HistoryFilter>(
-              value: _HistoryFilter.received,
+            TabOption(
+              value: _Filter.received,
               label: 'Received',
               icon: AppIcons.receive,
             ),
-            SlidingSegment<_HistoryFilter>(
-              value: _HistoryFilter.sent,
-              label: 'Sent',
-              icon: AppIcons.send,
-            ),
+            TabOption(value: _Filter.sent, label: 'Sent', icon: AppIcons.send),
           ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         TextField(
-          controller: searchController,
-          onChanged: onQueryChanged,
+          controller: _search,
+          onChanged: (_) => setState(() {}),
+          textInputAction: TextInputAction.search,
           decoration: InputDecoration(
-            hintText: 'Filter by peer or file name...',
-            prefixIcon: Icon(AppIcons.search, size: 18, color: prism.inkMuted),
-            suffixIcon: query.isEmpty
+            fillColor: context.colors.surface,
+            hintText: 'Search devices and files',
+            prefixIcon: const Icon(AppIcons.search, size: 18),
+            suffixIcon: _search.text.isEmpty
                 ? null
                 : IconButton(
                     tooltip: 'Clear search',
-                    onPressed: () {
-                      searchController.clear();
-                      onQueryChanged('');
-                    },
-                    icon: Icon(AppIcons.close, size: 16, color: prism.inkMuted),
+                    onPressed: () => setState(_search.clear),
+                    icon: const Icon(AppIcons.close, size: 16),
                   ),
           ),
         ),
+        const SizedBox(height: 20),
+        if (shown.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 40),
+            child: Column(
+              children: [
+                Text('No matches', style: text.titleMedium),
+                const SizedBox(height: 4),
+                Text(
+                  'Try another name, or switch to All.',
+                  style: text.bodyMedium,
+                ),
+              ],
+            ),
+          )
+        else
+          for (final r in shown)
+            Padding(
+              key: ValueKey(r.id),
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _RecordCard(record: r),
+            ),
       ],
     );
   }
 }
 
-class _HistoryRecordCard extends StatefulWidget {
-  const _HistoryRecordCard({required this.record});
+class _RecordCard extends StatefulWidget {
+  const _RecordCard({required this.record});
 
   final TransferRecord record;
 
   @override
-  State<_HistoryRecordCard> createState() => _HistoryRecordCardState();
+  State<_RecordCard> createState() => _RecordCardState();
 }
 
-class _HistoryRecordCardState extends State<_HistoryRecordCard> {
-  bool _expanded = false;
+class _RecordCardState extends State<_RecordCard> {
+  bool _open = false;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final prism = context.prism;
-    final record = widget.record;
-    final isSend = record.direction == 'send';
-    final hasFiles = record.files.isNotEmpty;
-    final noun = record.files.length == 1 ? 'file' : 'files';
+    final c = context.colors;
+    final text = Theme.of(context).textTheme;
+    final r = widget.record;
+    final isSend = r.direction == 'send';
     final duration = AppMotion.duration(context, AppMotion.medium);
+    final count = r.files.length;
+    final summary = count == 1
+        ? r.files.first.name
+        : '$count files, ${formatBytes(r.totalBytes)}';
 
-    return PrismCard(
+    return Panel(
       padding: EdgeInsets.zero,
       child: Column(
         children: [
-          Material(
-            color: Colors.transparent,
+          Semantics(
+            expanded: count == 0 ? null : _open,
             child: InkWell(
-              onTap: hasFiles
-                  ? () => setState(() => _expanded = !_expanded)
-                  : null,
+              onTap: count == 0 ? null : () => setState(() => _open = !_open),
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Row(
                   children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(13),
-                        color: isSend ? prism.brandSoft : prism.signalTrustSoft,
-                        border: Border.all(
-                          color: (isSend ? prism.brand : prism.signalTrust)
-                              .withValues(alpha: 0.3),
-                        ),
-                      ),
-                      child: ExcludeSemantics(
-                        child: Icon(
-                          isSend ? AppIcons.send : AppIcons.receive,
-                          size: 19,
-                          color: isSend ? prism.brand : prism.signalTrust,
-                        ),
-                      ),
-                    ),
+                    IconDisc.direction(context, isSend: isSend),
                     const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${isSend ? 'Sent to' : 'Received from'} '
-                            '${record.peerName}',
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              color: prism.inkPrimary,
-                            ),
+                            '${isSend ? 'To' : 'From'} ${r.peerName}',
+                            style: text.titleSmall,
                           ),
-                          const SizedBox(height: 3),
+                          const SizedBox(height: 2),
                           Text(
-                            '${record.files.length} $noun • '
-                            '${formatBytes(record.totalBytes)} • '
-                            '${record.status.replaceAll('_', ' ')}',
-                            style: AppTypography.mono(
-                              color: prism.inkMuted,
-                              fontSize: 11.5,
-                            ),
+                            summary,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: text.bodySmall?.copyWith(color: c.inkSoft),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            formatWhen(context, r.createdAtEpochSec),
+                            style: text.bodySmall?.copyWith(color: c.inkMuted),
                           ),
                         ],
                       ),
                     ),
-                    if (hasFiles)
+                    const SizedBox(width: 10),
+                    transferStatusTag(context, r.status),
+                    if (count > 0) ...[
+                      const SizedBox(width: 8),
                       AnimatedRotation(
-                        turns: _expanded ? 0.5 : 0,
+                        turns: _open ? 0.5 : 0,
                         duration: duration,
-                        curve: AppMotion.enterCurve,
-                        child: ExcludeSemantics(
-                          child: Icon(
-                            AppIcons.chevronDown,
-                            size: 18,
-                            color: prism.inkMuted,
-                          ),
+                        child: Icon(
+                          AppIcons.chevronDown,
+                          size: 18,
+                          color: c.inkMuted,
                         ),
                       ),
+                    ],
                   ],
                 ),
               ),
@@ -393,62 +220,23 @@ class _HistoryRecordCardState extends State<_HistoryRecordCard> {
           AnimatedSize(
             duration: duration,
             curve: AppMotion.enterCurve,
-            child: _expanded && hasFiles
-                ? DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: prism.surface2,
-                      border: Border(
-                        top: BorderSide(color: prism.borderSubtle),
-                      ),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
-                      ),
+            alignment: Alignment.topCenter,
+            child: _open
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                    child: Panel(
+                      color: c.inset,
+                      radius: AppRadius.row,
+                      padding: const EdgeInsets.symmetric(vertical: 6),
                       child: Column(
-                        children: record.files
-                            .map(
-                              (file) => Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 5,
-                                ),
-                                child: Row(
-                                  children: [
-                                    DuotoneSvgBadge.forFileName(
-                                      file.name,
-                                      size: 32,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Text(
-                                        file.name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: prism.inkPrimary,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      formatBytes(file.size),
-                                      style: AppTypography.mono(
-                                        color: prism.inkMuted,
-                                        fontSize: 11.5,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            )
-                            .toList(growable: false),
+                        children: [
+                          for (final f in r.files)
+                            FileRow(name: f.name, size: f.size),
+                        ],
                       ),
                     ),
                   )
-                : const SizedBox.shrink(),
+                : const SizedBox(width: double.infinity),
           ),
         ],
       ),
