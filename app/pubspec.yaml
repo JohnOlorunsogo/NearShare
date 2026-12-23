@@ -1,5 +1,5 @@
 name: near_share
-description: "Offline-first zero-trust peer-to-peer spatial file sharing."
+description: "Send files straight between nearby devices, without the internet."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -47,7 +47,7 @@ dependencies:
   lucide_icons_flutter: ^4.0.5
   flutter_svg: ^2.5.1
   lottie: ^3.8.2
-  flutter_animate: ^4.5.2
+  mobile_scanner: ^7.5.1
 
 dev_dependencies:
   flutter_test:
@@ -74,13 +74,16 @@ flutter:
     - assets/illustrations/
     - assets/animations/
 
+  shaders:
+    - shaders/wave_field.frag
+
 flutter_launcher_icons:
   android: true
   ios: true
   remove_alpha_ios: true
   image_path: "assets/brand/near_share_logo_1024.png"
-  adaptive_icon_background: "#FFFFFF"
-  adaptive_icon_foreground: "assets/brand/near_share_logo_1024.png"
+  adaptive_icon_background: "#0C2031"
+  adaptive_icon_foreground: "assets/brand/near_share_mark_1024.png"
   macos:
     generate: true
     image_path: "assets/brand/near_share_logo_1024.png"

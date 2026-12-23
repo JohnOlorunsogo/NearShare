@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
-/// Modular typography hierarchy and technical monospace styles for Near Share.
+/// Type styles. The platform's own sans is used throughout; hierarchy comes
+/// from size and weight. Monospace is reserved for things people compare or
+/// copy: codes, addresses and keys.
 abstract final class AppTypography {
   static const List<String> _monoFallbacks = [
     'SF Mono',
@@ -12,34 +14,58 @@ abstract final class AppTypography {
     'monospace',
   ];
 
-  /// Uppercase tracked overline style (`11px`, `+0.9px` letter spacing) used
-  /// to de-emphasize section and KPI labels relative to primary data values.
-  static TextStyle overline(Color color) {
-    return TextStyle(
-      fontSize: 11,
-      fontWeight: FontWeight.w700,
-      letterSpacing: 0.9,
-      height: 1.2,
-      color: color,
+  static const _tabular = [FontFeature.tabularFigures()];
+
+  static TextTheme textTheme({required Color ink, required Color soft}) {
+    TextStyle style(
+      double size,
+      FontWeight weight,
+      double height, {
+      double spacing = 0,
+      Color? color,
+    }) => TextStyle(
+      fontSize: size,
+      fontWeight: weight,
+      height: height,
+      letterSpacing: spacing,
+      color: color ?? ink,
+    );
+
+    return TextTheme(
+      displaySmall: style(
+        52,
+        FontWeight.w300,
+        1,
+        spacing: -2,
+      ).copyWith(fontFeatures: _tabular),
+      headlineMedium: style(32, FontWeight.w700, 1.12, spacing: -1),
+      titleLarge: style(21, FontWeight.w700, 1.25, spacing: -0.4),
+      titleMedium: style(16, FontWeight.w600, 1.3, spacing: -0.2),
+      titleSmall: style(14, FontWeight.w600, 1.3, spacing: -0.1),
+      bodyLarge: style(16, FontWeight.w400, 1.45),
+      bodyMedium: style(14, FontWeight.w400, 1.45, color: soft),
+      bodySmall: style(12.5, FontWeight.w400, 1.4, color: soft),
+      labelLarge: style(14, FontWeight.w600, 1.2),
+      labelMedium: style(12, FontWeight.w600, 1.2),
+      labelSmall: style(11, FontWeight.w600, 1.2),
     );
   }
 
-  /// Technical monospace style with tabular figures for IP:Port endpoints,
-  /// Ed25519 key fingerprints, MB/s speeds, byte counters, and 6-digit codes.
   static TextStyle mono({
     required Color color,
-    double fontSize = 12.5,
-    FontWeight fontWeight = FontWeight.w600,
-    double letterSpacing = 0.2,
+    double fontSize = 13,
+    FontWeight fontWeight = FontWeight.w500,
+    double letterSpacing = 0,
   }) {
     return TextStyle(
+      fontFamily: 'SF Mono',
       fontFamilyFallback: _monoFallbacks,
       fontSize: fontSize,
       fontWeight: fontWeight,
       letterSpacing: letterSpacing,
-      height: 1.35,
+      height: 1.4,
       color: color,
-      fontFeatures: const [FontFeature.tabularFigures()],
+      fontFeatures: _tabular,
     );
   }
 }

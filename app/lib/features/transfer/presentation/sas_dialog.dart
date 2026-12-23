@@ -4,22 +4,18 @@ import '../../../core/engine/engine_models.dart';
 import '../../../core/ui/app_components.dart';
 import '../../../core/ui/app_icons.dart';
 import '../../../core/ui/app_motion.dart';
-import '../../../core/ui/prism_tokens.dart';
 
-/// Cryptographic commit-reveal SAS verification ceremony dialog presenting
-/// 6 individual monospaced keycap tiles for mutual peer authentication.
+/// Asks whether both devices show the same six digits.
 class SasVerificationDialog extends StatefulWidget {
-  /// Creates a [SasVerificationDialog].
   const SasVerificationDialog({
     required this.prompt,
     required this.onDecision,
     super.key,
   });
 
-  /// Active SAS session details and 6-digit code.
   final SasPrompt prompt;
 
-  /// Callback invoked with the user's match decision and trust preference.
+  /// Called once with the user's answer. The caller closes the dialog.
   final void Function({required bool matches, required bool trust}) onDecision;
 
   @override
@@ -27,117 +23,74 @@ class SasVerificationDialog extends StatefulWidget {
 }
 
 class _SasVerificationDialogState extends State<SasVerificationDialog> {
-  bool _trustDevice = true;
+  bool _trust = true;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final prism = context.prism;
-
-    return AlertDialog(
-      icon: Center(
-        child: Container(
-          width: 64,
-          height: 64,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: prism.signalTrustSoft,
-            border: Border.all(
-              color: prism.signalTrust.withValues(alpha: 0.35),
-            ),
-          ),
-          child: const Center(
-            child: PrismLottie(
-              assetPath: AppAssets.animShieldLock,
-              width: 52,
-              height: 52,
-            ),
-          ),
-        ),
-      ),
-      title: Text(
-        'Verify security code',
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontWeight: FontWeight.w800,
-          color: prism.inkPrimary,
-          letterSpacing: -0.3,
-        ),
-      ),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 380),
-        child: SingleChildScrollView(
-          child: FadeSlideEntrance(
-            offsetY: 8,
+    final text = Theme.of(context).textTheme;
+    // The other device is waiting, so this needs an answer, not a back button.
+    return PopScope(
+      canPop: false,
+      child: Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                const Center(
+                  child: MotionClip(
+                    assetPath: AppAssets.animShieldLock,
+                    width: 88,
+                    height: 88,
+                    restProgress: 0.98,
+                  ),
+                ),
+                const SizedBox(height: 8),
                 Text(
-                  'Confirm these 6 digits match the mTLS handshake code shown '
-                  'on ${widget.prompt.peerName}.',
+                  'Do these codes match?',
+                  style: text.titleLarge,
                   textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: prism.inkSecondary,
-                    height: 1.45,
-                  ),
                 ),
-                const SizedBox(height: 18),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 16,
-                    horizontal: 12,
-                  ),
-                  decoration: BoxDecoration(
-                    color: prism.surface2,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: prism.borderStrong),
-                  ),
-                  child: CryptoDigitKeycaps(code: widget.prompt.sasCode),
+                const SizedBox(height: 8),
+                Text(
+                  '${widget.prompt.peerName} should show the same six digits.',
+                  style: text.bodyMedium,
+                  textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 22),
+                CodeDigits(code: widget.prompt.sasCode),
+                const SizedBox(height: 16),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  value: _trustDevice,
-                  onChanged: (v) => setState(() => _trustDevice = v ?? false),
-                  title: Text(
-                    'Trust this device',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: prism.inkPrimary,
-                    ),
-                  ),
-                  subtitle: Text(
-                    'Pin Ed25519 certificate for future transfers',
-                    style: TextStyle(fontSize: 12.5, color: prism.inkMuted),
-                  ),
+                  value: _trust,
+                  onChanged: (v) => setState(() => _trust = v ?? false),
                   controlAffinity: ListTileControlAffinity.leading,
+                  title: Text('Trust this device', style: text.titleSmall),
+                  subtitle: Text(
+                    "You won't need to compare codes with it again.",
+                    style: text.bodySmall,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                FilledButton(
+                  onPressed: () =>
+                      widget.onDecision(matches: true, trust: _trust),
+                  child: const Text('Codes match'),
+                ),
+                const SizedBox(height: 4),
+                TextButton(
+                  onPressed: () =>
+                      widget.onDecision(matches: false, trust: false),
+                  child: const Text('Codes are different'),
                 ),
               ],
             ),
           ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () {
-            Navigator.of(context).pop();
-            widget.onDecision(matches: false, trust: false);
-          },
-          child: const Text('Codes differ'),
-        ),
-        FilledButton.icon(
-          onPressed: () {
-            Navigator.of(context).pop();
-            widget.onDecision(matches: true, trust: _trustDevice);
-          },
-          icon: const Icon(AppIcons.check, size: 17),
-          label: const Text('Codes match'),
-        ),
-      ],
     );
   }
 }

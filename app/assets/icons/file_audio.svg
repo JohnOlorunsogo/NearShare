@@ -1,11 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect x="0" y="0" width="64" height="64" rx="16" fill="#FFFFFF"/>
-  <rect x="1" y="1" width="62" height="62" rx="15" fill="none" stroke="#CFFAFE" stroke-width="1.5"/>
-  
-  <rect x="14" y="14" width="36" height="36" rx="8" fill="#ECFEFF" stroke="#0891B2" stroke-width="2.2"/>
-  <line x1="22" y1="28" x2="22" y2="36" stroke="#0891B2" stroke-width="3" stroke-linecap="round"/>
-  <line x1="29" y1="21" x2="29" y2="43" stroke="#4F46E5" stroke-width="3" stroke-linecap="round"/>
-  <line x1="36" y1="25" x2="36" y2="39" stroke="#0891B2" stroke-width="3" stroke-linecap="round"/>
-  <line x1="43" y1="29" x2="43" y2="35" stroke="#10B981" stroke-width="3" stroke-linecap="round"/>
-
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48"><path d="M9 20v8M39 20v8" fill="none" stroke="#DCE9F2" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 14v20M31.5 14v20" fill="none" stroke="#DCE9F2" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M24 8v32" fill="none" stroke="#4FB3FF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>

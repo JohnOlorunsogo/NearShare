@@ -5,7 +5,7 @@ use crate::error::{EngineError, Result};
 use crate::identity::{DeviceId, Identity};
 use crate::pairing::{
     ActivePinSession, PairingQrInfo, PinPairingInfo, QrPairOutcome, local_lan_addrs,
-    run_pake_initiator, run_pake_responder,
+    run_pake_initiator, run_pake_responder, verified_device_id,
 };
 use crate::store::{KnownDevice, Store, TransferRecord, TransferStatus};
 use crate::tls::{export_sas_keying_material, peer_pubkey_from_connection};
@@ -125,6 +125,7 @@ impl Engine {
         let identity = Identity::from_seed(cfg.seed)?;
         let db_path = cfg.data_dir.join("near_share.db");
         let store = Store::open(&db_path)?;
+        store.fail_unfinished_transfers(unix_now())?;
         tokio::fs::create_dir_all(&cfg.download_dir).await?;
 
         let transport = Transport::bind(&identity, cfg.bind_port)?;
@@ -224,7 +225,19 @@ impl Engine {
 
     /// Update the local display name.
     pub async fn set_device_name(&self, name: String) {
-        *self.state.device_name.lock().await = name;
+        *self.state.device_name.lock().await = name.clone();
+        if let Some(ref mdns) = self.state.mdns_discovery {
+            let advert = Advert {
+                device_id: self.device_id().clone(),
+                pubkey: self.public_key_bytes(),
+                name,
+                model: self.state.device_model.clone(),
+                port: self.local_port(),
+            };
+            if let Err(e) = mdns.advertise(&advert).await {
+                warn!(error = %e, "could not advertise the new device name");
+            }
+        }
     }
 
     /// Update the download directory for future received transfers.
@@ -309,6 +322,13 @@ impl Engine {
                         EngineError::Rejected(_) => TransferStatus::Rejected,
                         _ => TransferStatus::Failed,
                     };
+                    // Early exits (lost connection, protocol error) would
+                    // otherwise leave the record pending or in progress forever.
+                    let _ = state.store.update_transfer_status(
+                        transfer_id,
+                        status,
+                        Some(unix_now()),
+                    );
                     let _ = state.events_tx.send(EngineEvent::TransferFinished {
                         transfer_id,
                         status,
@@ -372,12 +392,7 @@ impl Engine {
 
     /// Mark or unmark a known device as trusted.
     pub async fn set_trusted(&self, id: &DeviceId, trusted: bool) -> Result<()> {
-        self.state.store.set_trusted(id, trusted)?;
-        if let Some(peer) = self.state.peers.lock().await.get_mut(id) {
-            peer.trusted = trusted;
-            let _ = self.state.events_tx.send(EngineEvent::PeerFound(peer.clone()));
-        }
-        Ok(())
+        apply_trust(&self.state, id, trusted).await
     }
 
     /// Rename a known/trusted device locally.
@@ -535,12 +550,7 @@ impl Engine {
         payload: PairingPayload,
         trust: bool,
     ) -> Result<QrPairOutcome> {
-        let peer_id = DeviceId::from_pubkey(&payload.pubkey);
-        if peer_id.as_str() != payload.device_id {
-            return Err(EngineError::Pairing(
-                "pairing payload device_id does not match public key".into(),
-            ));
-        }
+        let peer_id = verified_device_id(&payload)?;
         let addrs: Vec<SocketAddr> = payload
             .addrs
             .iter()
@@ -709,6 +719,9 @@ impl Engine {
                         if let Ok(Some(known)) = state.store.get_device(&peer.id) {
                             peer.trusted = known.trusted;
                         }
+                        if let Ok(Some(alias)) = state.store.device_alias(&peer.id) {
+                            peer.name = alias;
+                        }
                         state
                             .peers
                             .lock()
@@ -738,6 +751,28 @@ impl Engine {
             }
         });
     }
+}
+
+/// Persist a trust change and refresh the peer in the nearby list, so the UI
+/// does not keep showing the old state until the peer is rediscovered.
+async fn apply_trust(state: &SharedState, id: &DeviceId, trusted: bool) -> Result<()> {
+    state.store.set_trusted(id, trusted)?;
+    if let Some(peer) = state.peers.lock().await.get_mut(id) {
+        peer.trusted = trusted;
+        let _ = state.events_tx.send(EngineEvent::PeerFound(peer.clone()));
+    }
+    Ok(())
+}
+
+/// Tell the UI that a prompt no longer needs an answer because the peer left.
+fn withdraw_prompt(state: &SharedState, id: Uuid) -> EngineError {
+    let err = EngineError::Cancelled(CancelReason::UserCancelled);
+    let _ = state.events_tx.send(EngineEvent::TransferFinished {
+        transfer_id: id,
+        status: TransferStatus::Cancelled,
+        error: Some(err.to_string()),
+    });
+    err
 }
 
 async fn run_outbound_session(
@@ -851,7 +886,7 @@ async fn run_outbound_session(
             return Err(EngineError::SasRejected);
         }
         if decision.trust {
-            let _ = state.store.set_trusted(&peer.id, true);
+            let _ = apply_trust(&state, &peer.id, true).await;
         }
     }
 
@@ -987,8 +1022,14 @@ async fn handle_inbound_connection(
             run_pake_responder(&conn, &mut ctrl_send, &mut ctrl_recv, &msg_a, &pin).await?;
 
             // Single-use PIN succeeded: clear session and trust peer.
-            *state.active_pin.lock().await = None;
-            state.store.set_trusted(&peer_id, true)?;
+            // Leave a newer PIN alone if one was generated in the meantime.
+            {
+                let mut guard = state.active_pin.lock().await;
+                if guard.as_ref().is_some_and(|sess| *sess.normalized_pin == pin) {
+                    *guard = None;
+                }
+            }
+            apply_trust(&state, &peer_id, true).await?;
             let _ = state.events_tx.send(EngineEvent::PeerPaired {
                 peer_id,
                 peer_name: peer_device.name,
@@ -1035,10 +1076,13 @@ async fn handle_inbound_connection(
                 is_initiator: false,
             });
 
-            let decision = rx.await.unwrap_or(SasDecision {
-                matches: false,
-                trust: false,
-            });
+            let decision = tokio::select! {
+                res = rx => res.unwrap_or(SasDecision { matches: false, trust: false }),
+                _ = conn.closed() => {
+                    state.pending_sas.lock().await.remove(&session_id);
+                    return Err(withdraw_prompt(&state, session_id));
+                }
+            };
             if !decision.matches {
                 let _ = send_control(
                     &mut ctrl_send,
@@ -1050,7 +1094,7 @@ async fn handle_inbound_connection(
                 return Err(EngineError::SasRejected);
             }
             if decision.trust {
-                let _ = state.store.set_trusted(&peer_id, true);
+                let _ = apply_trust(&state, &peer_id, true).await;
                 is_trusted = true;
             }
 
@@ -1099,7 +1143,13 @@ async fn handle_inbound_connection(
             total_bytes,
             peer_trusted: is_trusted,
         });
-        rx.await.unwrap_or(false)
+        tokio::select! {
+            res = rx => res.unwrap_or(false),
+            _ = conn.closed() => {
+                state.pending_offers.lock().await.remove(&transfer_id);
+                return Err(withdraw_prompt(&state, transfer_id));
+            }
+        }
     };
 
     if !accepted {
@@ -1170,6 +1220,10 @@ async fn handle_inbound_connection(
                 EngineError::Rejected(_) => TransferStatus::Rejected,
                 _ => TransferStatus::Failed,
             };
+            let _ =
+                state
+                    .store
+                    .update_transfer_status(transfer_id, status, Some(unix_now()));
             let _ = state.events_tx.send(EngineEvent::TransferFinished {
                 transfer_id,
                 status,

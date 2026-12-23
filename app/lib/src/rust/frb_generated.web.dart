@@ -138,6 +138,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<bool>? dco_decode_opt_list_bool(dynamic raw);
 
   @protected
+  PairingPreviewDto dco_decode_pairing_preview_dto(dynamic raw);
+
+  @protected
   PairingQrDto dco_decode_pairing_qr_dto(dynamic raw);
 
   @protected
@@ -296,6 +299,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<bool>? sse_decode_opt_list_bool(SseDeserializer deserializer);
+
+  @protected
+  PairingPreviewDto sse_decode_pairing_preview_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PairingQrDto sse_decode_pairing_qr_dto(SseDeserializer deserializer);
@@ -498,6 +506,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_list_bool(List<bool>? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pairing_preview_dto(
+    PairingPreviewDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_pairing_qr_dto(PairingQrDto self, SseSerializer serializer);

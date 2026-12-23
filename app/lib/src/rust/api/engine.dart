@@ -105,6 +105,10 @@ Future<PairingQrDto> createHotspotPairingQr({
 Future<PeerDto> pairFromQr({required String uri, required bool trust}) =>
     RustLib.instance.api.crateApiEnginePairFromQr(uri: uri, trust: trust);
 
+/// Read a pairing link without pairing, trusting or saving anything.
+Future<PairingPreviewDto> previewPairingUri({required String uri}) =>
+    RustLib.instance.api.crateApiEnginePreviewPairingUri(uri: uri);
+
 Future<QrPairOutcomeDto> pairFromQrDetailed({
   required String uri,
   required bool trust,
@@ -417,6 +421,35 @@ class KnownDeviceDto {
           model == other.model &&
           trusted == other.trusted &&
           lastSeen == other.lastSeen;
+}
+
+/// What a pairing link claims, read before the user agrees to pair.
+class PairingPreviewDto {
+  final String id;
+  final String name;
+  final String model;
+  final String? hotspotSsid;
+
+  const PairingPreviewDto({
+    required this.id,
+    required this.name,
+    required this.model,
+    this.hotspotSsid,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ name.hashCode ^ model.hashCode ^ hotspotSsid.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PairingPreviewDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          model == other.model &&
+          hotspotSsid == other.hotspotSsid;
 }
 
 /// QR code pairing payload + pre-rendered boolean matrix generated in Rust.

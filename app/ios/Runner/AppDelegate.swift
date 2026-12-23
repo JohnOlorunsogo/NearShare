@@ -51,6 +51,10 @@ import UIKit
       }
     }
 
+    PairLinkInbox.shared.attach(
+      FlutterMethodChannel(name: "dev.nearshare.app/system", binaryMessenger: messenger)
+    )
+
     let directLinkChannel = FlutterMethodChannel(
       name: "dev.nearshare.app/direct_link",
       binaryMessenger: messenger
@@ -108,6 +112,39 @@ import UIKit
     proximityChannel.setMethodCallHandler { call, result in
       prox.handle(call: call, result: result)
     }
+  }
+}
+
+/// Keeps a `nearshare://pair` link until Dart asks for it, since a link can
+/// arrive before the Flutter engine is running.
+final class PairLinkInbox {
+  static let shared = PairLinkInbox()
+
+  private var pending: String?
+  private var channel: FlutterMethodChannel?
+
+  func attach(_ channel: FlutterMethodChannel) {
+    self.channel = channel
+    channel.setMethodCallHandler { [weak self] call, result in
+      switch call.method {
+      case "takePairLink":
+        result(self?.pending)
+        self?.pending = nil
+      case "openAppSettings":
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+          UIApplication.shared.open(url)
+        }
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  func receive(_ url: URL) {
+    guard url.scheme?.lowercased() == "nearshare" else { return }
+    pending = url.absoluteString
+    channel?.invokeMethod("onPairLink", arguments: nil)
   }
 }
 

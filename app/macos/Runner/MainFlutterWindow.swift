@@ -10,6 +10,7 @@ class MainFlutterWindow: NSWindow {
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
+    self.contentMinSize = NSSize(width: 380, height: 560)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
@@ -42,6 +43,10 @@ class MainFlutterWindow: NSWindow {
         result(FlutterMethodNotImplemented)
       }
     }
+
+    PairLinkInbox.shared.attach(
+      FlutterMethodChannel(name: "dev.nearshare.app/system", binaryMessenger: messenger)
+    )
 
     let directLinkChannel = FlutterMethodChannel(
       name: "dev.nearshare.app/direct_link",

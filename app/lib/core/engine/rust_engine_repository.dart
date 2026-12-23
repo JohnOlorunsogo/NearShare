@@ -135,6 +135,17 @@ class RustEngineRepository implements EngineRepository {
   }
 
   @override
+  Future<PairingPreview> previewPairingLink(String uri) async {
+    final dto = await frb.previewPairingUri(uri: uri);
+    return PairingPreview(
+      id: dto.id,
+      name: dto.name,
+      model: dto.model,
+      hotspotSsid: dto.hotspotSsid,
+    );
+  }
+
+  @override
   Future<Peer> pairFromQr({required String uri, bool trust = true}) async {
     final dto = await frb.pairFromQr(uri: uri, trust: trust);
     return _mapPeer(dto);

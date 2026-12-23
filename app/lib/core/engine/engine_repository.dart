@@ -53,6 +53,9 @@ abstract class EngineRepository {
     int ttlSecs = 600,
   });
 
+  /// Reads a pairing link without pairing or trusting anything.
+  Future<PairingPreview> previewPairingLink(String uri);
+
   Future<Peer> pairFromQr({required String uri, bool trust = true});
 
   Future<QrPairOutcome> pairFromQrDetailed({

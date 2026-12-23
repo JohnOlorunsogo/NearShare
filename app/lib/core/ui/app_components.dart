@@ -1,163 +1,111 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
+import '../engine/engine_models.dart' show formatBytes;
+import 'app_colors.dart';
+import 'app_icons.dart';
+import 'app_layout.dart';
 import 'app_motion.dart';
 import 'app_typography.dart';
-import 'prism_tokens.dart';
 
-/// Layered enterprise card surface featuring Refactoring UI dual-part ambient
-/// shadows in light mode and a `1px` top inner specular rim in dark mode.
-class PrismCard extends StatelessWidget {
-  /// Creates a [PrismCard].
-  const PrismCard({
+/// A tonal surface that groups related content.
+class Panel extends StatelessWidget {
+  const Panel({
     required this.child,
-    this.padding = const EdgeInsets.all(18),
-    this.backgroundColor,
-    this.borderColor,
-    this.radius = 18,
-    this.onTap,
+    this.padding = const EdgeInsets.all(20),
+    this.color,
+    this.radius = AppRadius.panel,
     super.key,
   });
 
-  /// Inner card content.
   final Widget child;
-
-  /// Content inset padding.
   final EdgeInsetsGeometry padding;
-
-  /// Optional fill override (defaults to [PrismTokens.surface1]).
-  final Color? backgroundColor;
-
-  /// Optional border override (defaults to [PrismTokens.borderSubtle]).
-  final Color? borderColor;
-
-  /// Corner radius in logical pixels.
+  final Color? color;
   final double radius;
-
-  /// Optional tap callback making the entire card interactive.
-  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final prism = context.prism;
-    final fill = backgroundColor ?? prism.surface1;
-    final rim = borderColor ?? prism.borderSubtle;
-
-    final decorated = Container(
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: rim),
-        boxShadow: prism.cardShadow,
-      ),
+    return Material(
+      color: color ?? context.colors.surface,
+      borderRadius: BorderRadius.circular(radius),
       clipBehavior: Clip.antiAlias,
-      child: Stack(
-        children: [
-          if (prism.isDark)
-            Positioned(
-              top: 0,
-              left: 12,
-              right: 12,
-              child: IgnorePointer(
-                child: Container(height: 1, color: prism.specularRim),
-              ),
-            ),
-          if (onTap != null)
-            Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                onTap: onTap,
-                borderRadius: BorderRadius.circular(radius),
-                child: Padding(padding: padding, child: child),
-              ),
-            )
-          else
-            Material(
-              type: MaterialType.transparency,
-              child: Padding(padding: padding, child: child),
-            ),
-        ],
-      ),
+      child: Padding(padding: padding, child: child),
     );
-
-    if (onTap == null) return decorated;
-    return PressableScale(child: decorated);
   }
 }
 
-/// Compact semantic badge displaying an icon and label with animated state
-/// crossfades.
-class AnimatedStatusPill extends StatelessWidget {
-  /// Creates an [AnimatedStatusPill].
-  const AnimatedStatusPill({
-    required this.label,
-    required this.icon,
-    required this.backgroundColor,
-    required this.foregroundColor,
-    this.monospace = false,
-    super.key,
-  });
+/// Section heading with an optional trailing control.
+class SectionTitle extends StatelessWidget {
+  const SectionTitle(this.title, {this.trailing, super.key});
 
-  /// Visible status text.
-  final String label;
-
-  /// Supporting status icon so meaning is never conveyed by color alone.
-  final IconData icon;
-
-  /// Pill container fill color.
-  final Color backgroundColor;
-
-  /// Icon and text foreground color.
-  final Color foregroundColor;
-
-  /// Whether to render [label] in [AppTypography.mono].
-  final bool monospace;
+  final String title;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
-    final duration = AppMotion.duration(context, AppMotion.fast);
-    final style = monospace
-        ? AppTypography.mono(
-            color: foregroundColor,
-            fontSize: 11.5,
-            fontWeight: FontWeight.w700,
-          )
-        : Theme.of(context).textTheme.labelSmall?.copyWith(
-            color: foregroundColor,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0.2,
-          );
-
-    return AnimatedContainer(
-      duration: duration,
-      curve: AppMotion.enterCurve,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: foregroundColor.withValues(alpha: 0.22)),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                title,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+          ),
+          ?trailing,
+        ],
       ),
-      child: AnimatedSwitcher(
-        duration: duration,
-        switchInCurve: AppMotion.enterCurve,
-        switchOutCurve: AppMotion.exitCurve,
+    );
+  }
+}
+
+/// A small status label. Always carries an icon so colour is never the only cue.
+class StatusTag extends StatelessWidget {
+  const StatusTag({
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.background,
+    super.key,
+  });
+
+  StatusTag.trusted(BuildContext context, {super.key})
+    : label = 'Trusted',
+      icon = AppIcons.trusted,
+      color = context.colors.trust,
+      background = context.colors.trustSoft;
+
+  final String label;
+  final IconData icon;
+  final Color color;
+  final Color background;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: background,
+        shape: const StadiumBorder(),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
         child: Row(
-          key: ValueKey<String>(label),
           mainAxisSize: MainAxisSize.min,
           children: [
-            ExcludeSemantics(
-              child: Icon(icon, size: 13, color: foregroundColor),
-            ),
+            ExcludeSemantics(child: Icon(icon, size: 13, color: color)),
             const SizedBox(width: 5),
             Flexible(
               child: Text(
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: style,
+                style: Theme.of(context).textTheme.labelMedium
+                    ?.copyWith(color: color),
               ),
             ),
           ],
@@ -167,300 +115,254 @@ class AnimatedStatusPill extends StatelessWidget {
   }
 }
 
-/// Option descriptor for [SlidingSegmentedControl].
+/// A round tinted holder for an icon.
+class IconDisc extends StatelessWidget {
+  const IconDisc({
+    required this.child,
+    required this.background,
+    this.border,
+    this.size = 44,
+    super.key,
+  });
+
+  /// An arrow showing which way files moved, in the sender's colour.
+  IconDisc.direction(
+    BuildContext context, {
+    required bool isSend,
+    this.size = 44,
+    super.key,
+  }) : background = context.colors.softForDirection(isSend: isSend),
+       border = null,
+       child = Icon(
+         isSend ? AppIcons.send : AppIcons.receive,
+         size: size * 0.44,
+         color: context.colors.forDirection(isSend: isSend),
+       );
+
+  final Widget child;
+  final Color background;
+  final Color? border;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeSemantics(
+      child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: background,
+          border: border == null ? null : Border.all(color: border!, width: 2),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
 @immutable
-class SlidingSegment<T> {
-  /// Creates a [SlidingSegment].
-  const SlidingSegment({
+class TabOption<T> {
+  const TabOption({
     required this.value,
     required this.label,
     required this.icon,
   });
 
-  /// Segment enum or key value.
   final T value;
-
-  /// Human-readable segment label.
   final String label;
-
-  /// Leading Lucide vector icon.
   final IconData icon;
 }
 
-/// Enterprise pill segmented switcher with a smooth sliding elevated thumb.
-class SlidingSegmentedControl<T> extends StatelessWidget {
-  /// Creates a [SlidingSegmentedControl].
-  const SlidingSegmentedControl({
-    required this.segments,
+/// A segmented switch with a sliding thumb.
+class SlidingTabs<T> extends StatelessWidget {
+  const SlidingTabs({
+    required this.options,
     required this.selected,
     required this.onChanged,
     super.key,
   });
 
-  /// Ordered list of selectable segments (2 to 4 items).
-  final List<SlidingSegment<T>> segments;
-
-  /// Currently active value.
+  final List<TabOption<T>> options;
   final T selected;
-
-  /// Callback fired when the user taps a segment.
   final ValueChanged<T> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    final prism = context.prism;
-    final selectedIndex = math.max(
-      0,
-      segments.indexWhere((s) => s.value == selected),
-    );
-    final duration = AppMotion.duration(context, AppMotion.medium);
+    final c = context.colors;
+    final index = math.max(0, options.indexWhere((o) => o.value == selected));
+    final x = options.length == 1 ? 0.0 : index / (options.length - 1) * 2 - 1;
 
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: prism.surface2,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: prism.borderSubtle),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final count = segments.length;
-          final segWidth = constraints.maxWidth / count;
-
-          return Stack(
-            children: [
-              AnimatedPositioned(
-                duration: duration,
+    return Material(
+      color: c.surface,
+      shape: const StadiumBorder(),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: AnimatedAlign(
+                alignment: AlignmentDirectional(x, 0),
+                duration: AppMotion.duration(context, AppMotion.medium),
                 curve: AppMotion.enterCurve,
-                left: selectedIndex * segWidth,
-                top: 0,
-                bottom: 0,
-                width: segWidth,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: prism.surface1,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: prism.borderStrong),
-                    boxShadow: prism.cardShadow,
+                child: FractionallySizedBox(
+                  widthFactor: 1 / options.length,
+                  heightFactor: 1,
+                  child: DecoratedBox(
+                    decoration: ShapeDecoration(
+                      color: c.selfSoft,
+                      shape: const StadiumBorder(),
+                    ),
                   ),
                 ),
               ),
-              Row(
-                children: segments
-                    .map((seg) {
-                      final isSelected = seg.value == selected;
-                      final fg = isSelected ? prism.inkPrimary : prism.inkMuted;
-                      final iconColor = isSelected
-                          ? prism.brand
-                          : prism.inkMuted;
-                      return Expanded(
-                        child: Semantics(
-                          button: true,
-                          selected: isSelected,
-                          label: seg.label,
-                          child: InkWell(
-                            onTap: () => onChanged(seg.value),
-                            borderRadius: BorderRadius.circular(10),
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 44),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 10,
+            ),
+            Row(
+              children: [
+                for (final option in options)
+                  Expanded(
+                    child: Semantics(
+                      button: true,
+                      selected: option.value == selected,
+                      child: InkWell(
+                        onTap: () => onChanged(option.value),
+                        customBorder: const StadiumBorder(),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                ExcludeSemantics(
+                                  child: Icon(
+                                    option.icon,
+                                    size: 16,
+                                    color: option.value == selected
+                                        ? c.self
+                                        : c.inkMuted,
+                                  ),
                                 ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    ExcludeSemantics(
-                                      child: Icon(
-                                        seg.icon,
-                                        size: 16,
-                                        color: iconColor,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Flexible(
-                                      child: Text(
-                                        seg.label,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: isSelected
-                                              ? FontWeight.w700
-                                              : FontWeight.w600,
-                                          color: fg,
+                                const SizedBox(width: 7),
+                                Flexible(
+                                  child: Text(
+                                    option.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelLarge
+                                        ?.copyWith(
+                                          color: option.value == selected
+                                              ? c.ink
+                                              : c.inkMuted,
                                         ),
-                                      ),
-                                    ),
-                                  ],
+                                  ),
                                 ),
-                              ),
+                              ],
                             ),
                           ),
                         ),
-                      );
-                    })
-                    .toList(growable: false),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-/// Renders a 6-digit SAS or SPAKE2 PIN code as tactile individual monospaced
-/// keycaps (`[4] [8] [2] • [9] [1] [0]`) while preserving the full formatted
-/// code text in the widget tree for screen readers and clipboard clarity.
-class CryptoDigitKeycaps extends StatelessWidget {
-  /// Creates a [CryptoDigitKeycaps] row.
-  const CryptoDigitKeycaps({
-    required this.code,
-    this.semanticPrefix = 'Security code',
-    super.key,
-  });
-
-  /// Formatted 6-digit code string (e.g., `'482 910'`).
-  final String code;
-
-  /// Accessible label prefix announced before [code].
-  final String semanticPrefix;
-
-  @override
-  Widget build(BuildContext context) {
-    final prism = context.prism;
-    final digits = code
-        .replaceAll(' ', '')
-        .split('')
-        .where((c) => c.isNotEmpty)
-        .toList(growable: false);
-    final reducedMotion = MediaQuery.disableAnimationsOf(context);
-
-    return Semantics(
-      label: '$semanticPrefix $code',
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ExcludeSemantics(
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              alignment: WrapAlignment.center,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: List<Widget>.generate(digits.length, (i) {
-                final tile = Container(
-                  width: 40,
-                  height: 48,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: prism.surface1,
-                    borderRadius: BorderRadius.circular(11),
-                    border: Border.all(color: prism.borderStrong, width: 1.4),
-                    boxShadow: prism.cardShadow,
-                  ),
-                  child: Text(
-                    digits[i],
-                    style: AppTypography.mono(
-                      color: prism.brand,
-                      fontSize: 21,
-                      fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
-                );
-                final animatedTile = reducedMotion
-                    ? tile
-                    : tile
-                          .animate()
-                          .fadeIn(
-                            delay: Duration(milliseconds: i * 35),
-                            duration: 220.ms,
-                          )
-                          .scaleXY(
-                            begin: 0.88,
-                            end: 1.0,
-                            delay: Duration(milliseconds: i * 35),
-                            duration: 240.ms,
-                            curve: Curves.easeOutBack,
-                          );
-
-                if (i == 2 && digits.length == 6) {
-                  return Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      animatedTile,
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Container(
-                          width: 5,
-                          height: 5,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: prism.inkMuted,
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
-                }
-                return animatedTile;
-              }),
+              ],
             ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            code,
-            style: AppTypography.mono(
-              color: prism.inkMuted,
-              fontSize: 11.5,
-              letterSpacing: 2.2,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Custom-painted smooth throughput area sparkline for active transfer cards.
-class ThroughputSparkline extends StatelessWidget {
-  /// Creates a [ThroughputSparkline].
-  const ThroughputSparkline({
-    required this.samples,
-    this.color,
-    this.height = 34,
-    super.key,
-  });
-
-  /// Normalized or raw speed samples (`>= 2` values recommended).
-  final List<double> samples;
-
-  /// Stroke and area tint color (defaults to [PrismTokens.signalActive]).
-  final Color? color;
-
-  /// Visual height of the sparkline track.
-  final double height;
-
-  @override
-  Widget build(BuildContext context) {
-    final prism = context.prism;
-    final lineColor = color ?? prism.signalActive;
-
-    return ExcludeSemantics(
-      child: SizedBox(
-        height: height,
-        width: double.infinity,
-        child: CustomPaint(
-          painter: _SparklinePainter(samples: samples, color: lineColor),
+          ],
         ),
       ),
     );
   }
 }
 
-class _SparklinePainter extends CustomPainter {
-  const _SparklinePainter({required this.samples, required this.color});
+/// A six-digit code split into two groups of three, large enough to read out
+/// or compare across a table. Shrinks to fit rather than wrapping.
+class CodeDigits extends StatelessWidget {
+  const CodeDigits({
+    required this.code,
+    this.semanticPrefix = 'Security code',
+    super.key,
+  });
+
+  /// The code as formatted by the engine, e.g. `482 910`.
+  final String code;
+  final String semanticPrefix;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final digits = code.replaceAll(RegExp(r'\s'), '').split('');
+    final half = digits.length ~/ 2;
+
+    return Semantics(
+      // Spaces make screen readers say each digit.
+      label: '$semanticPrefix ${digits.join(' ')}',
+      child: ExcludeSemantics(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < digits.length; i++) ...[
+                if (i == half) const SizedBox(width: 18),
+                Container(
+                  width: 46,
+                  height: 60,
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: c.raised,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Text(
+                    digits[i],
+                    textScaler: TextScaler.noScaling,
+                    style: AppTypography.mono(
+                      color: c.ink,
+                      fontSize: 30,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Speed over the life of a transfer. Draws nothing until there are two samples.
+class SpeedTrace extends StatelessWidget {
+  const SpeedTrace({
+    required this.samples,
+    required this.color,
+    this.height = 36,
+    super.key,
+  });
+
+  final List<double> samples;
+  final Color color;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeSemantics(
+      child: SizedBox(
+        height: height,
+        width: double.infinity,
+        child: CustomPaint(
+          painter: _TracePainter(samples: samples, color: color),
+        ),
+      ),
+    );
+  }
+}
+
+class _TracePainter extends CustomPainter {
+  const _TracePainter({required this.samples, required this.color});
 
   final List<double> samples;
   final Color color;
@@ -468,163 +370,136 @@ class _SparklinePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (samples.length < 2) return;
-    final maxVal = samples.reduce(math.max);
-    final safeMax = maxVal <= 0 ? 1.0 : maxVal * 1.15;
-    final stepX = size.width / (samples.length - 1);
+    final top = math.max(samples.reduce(math.max) * 1.1, 1);
+    final step = size.width / (samples.length - 1);
+    double y(int i) => size.height * (1 - samples[i] / top).clamp(0.03, 0.97);
 
-    final linePath = Path();
-    final fillPath = Path()..moveTo(0, size.height);
-
-    for (var i = 0; i < samples.length; i++) {
-      final x = i * stepX;
-      final normalized = (samples[i] / safeMax).clamp(0.08, 0.95);
-      final y = size.height * (1.0 - normalized);
-      if (i == 0) {
-        linePath.moveTo(x, y);
-      } else {
-        final prevX = (i - 1) * stepX;
-        final prevNorm = (samples[i - 1] / safeMax).clamp(0.08, 0.95);
-        final prevY = size.height * (1.0 - prevNorm);
-        final midX = (prevX + x) / 2;
-        linePath.cubicTo(midX, prevY, midX, y, x, y);
-      }
-      fillPath.lineTo(x, y);
+    final line = Path()..moveTo(0, y(0));
+    for (var i = 1; i < samples.length; i++) {
+      final mid = (i - 0.5) * step;
+      line.cubicTo(mid, y(i - 1), mid, y(i), i * step, y(i));
     }
-
-    fillPath
+    final area = Path.from(line)
       ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
       ..close();
 
-    final areaPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [color.withValues(alpha: 0.24), color.withValues(alpha: 0.0)],
-      ).createShader(Offset.zero & size);
-
-    final strokePaint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0
-      ..strokeCap = StrokeCap.round;
-
     canvas
-      ..drawPath(fillPath, areaPaint)
-      ..drawPath(linePath, strokePaint);
+      ..drawPath(
+        area,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [color.withValues(alpha: 0.22), color.withValues(alpha: 0)],
+          ).createShader(Offset.zero & size),
+      )
+      ..drawPath(
+        line,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..strokeCap = StrokeCap.round,
+      );
   }
 
   @override
-  bool shouldRepaint(covariant _SparklinePainter oldDelegate) {
-    return oldDelegate.samples != samples || oldDelegate.color != color;
-  }
+  bool shouldRepaint(covariant _TracePainter old) =>
+      old.samples != samples || old.color != color;
 }
 
-/// Enterprise empty-state card showcasing one of Near Share's generated
-/// `#FFFFFF`-backed custom SVG spot illustrations, concise guidance, and CTA.
-class IllustratedEmptyState extends StatelessWidget {
-  /// Creates an [IllustratedEmptyState].
-  const IllustratedEmptyState({
-    required this.illustrationAsset,
+/// Explains an empty screen and offers the next step.
+class EmptyState extends StatelessWidget {
+  const EmptyState({
+    required this.illustration,
     required this.title,
     required this.description,
     this.action,
-    this.lottieOverlayAsset,
     super.key,
   });
 
-  /// Bundled `#FFFFFF`-background SVG spot illustration path.
-  final String illustrationAsset;
-
-  /// Primary concise headline.
+  final String illustration;
   final String title;
-
-  /// Helpful plain-language explanation.
   final String description;
-
-  /// Optional primary or secondary CTA button.
   final Widget? action;
-
-  /// Optional bundled Lottie `.json` badge shown alongside the illustration.
-  final String? lottieOverlayAsset;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final prism = context.prism;
-
-    return FadeSlideEntrance(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: PrismCard(
-            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Stack(
-                  alignment: Alignment.bottomRight,
-                  children: [
-                    Container(
-                      width: 210,
-                      height: 128,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFFFFF),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: prism.borderSubtle),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: ExcludeSemantics(
-                        child: SvgPicture.asset(
-                          illustrationAsset,
-                          fit: BoxFit.contain,
-                        ),
-                      ),
-                    ),
-                    if (lottieOverlayAsset != null)
-                      Transform.translate(
-                        offset: const Offset(10, 10),
-                        child: Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: prism.surface1,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: prism.borderStrong),
-                            boxShadow: prism.cardShadow,
-                          ),
-                          child: Center(
-                            child: PrismLottie(
-                              assetPath: lottieOverlayAsset!,
-                              width: 34,
-                              height: 34,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  title,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: prism.inkPrimary,
-                    letterSpacing: -0.2,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  description,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: prism.inkSecondary,
-                    height: 1.5,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                if (action != null) ...[const SizedBox(height: 20), action!],
-              ],
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 24),
+      child: Column(
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: AspectRatio(
+              aspectRatio: 320 / 200,
+              child: ThemedSvg(illustration),
             ),
+          ),
+          const SizedBox(height: 20),
+          Text(title, style: text.titleLarge, textAlign: TextAlign.center),
+          const SizedBox(height: 8),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 380),
+            child: Text(
+              description,
+              style: text.bodyMedium,
+              textAlign: TextAlign.center,
+            ),
+          ),
+          if (action != null) ...[const SizedBox(height: 22), action!],
+        ],
+      ),
+    );
+  }
+}
+
+/// An error with what to do about it.
+class ErrorNotice extends StatelessWidget {
+  const ErrorNotice({
+    required this.message,
+    this.actionLabel,
+    this.onAction,
+    super.key,
+  });
+
+  final String message;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Semantics(
+      liveRegion: true,
+      child: Panel(
+        color: c.dangerSoft,
+        radius: AppRadius.row,
+        padding: const EdgeInsets.fromLTRB(16, 6, 6, 6),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Row(
+            children: [
+              ExcludeSemantics(
+                child: Icon(AppIcons.error, size: 18, color: c.danger),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  message,
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(color: c.ink),
+                ),
+              ),
+              if (onAction != null)
+                TextButton(
+                  onPressed: onAction,
+                  style: TextButton.styleFrom(foregroundColor: c.danger),
+                  child: Text(actionLabel ?? 'Dismiss'),
+                ),
+            ],
           ),
         ),
       ),
@@ -632,34 +507,128 @@ class IllustratedEmptyState extends StatelessWidget {
   }
 }
 
-/// Uppercase overline section header following Refactoring UI's de-emphasized
-/// label hierarchy, with an optional trailing pill or control.
-class SectionHeader extends StatelessWidget {
-  /// Creates a [SectionHeader].
-  const SectionHeader({required this.title, this.trailing, super.key});
+/// Shows a short confirmation, replacing any that is still on screen.
+void showNotice(BuildContext context, String message) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+}
 
-  /// Section title text (rendered uppercase with tracked spacing).
-  final String title;
+/// Turns an engine or platform error into something a person can act on.
+String describeError(Object error) {
+  final raw = error.toString();
+  final lower = raw.toLowerCase();
+  bool has(String s) => lower.contains(s);
 
-  /// Optional widget aligned to the trailing edge.
+  if (has('expired')) return 'That code has expired. Ask for a new one.';
+  if (has('sasmismatch') ||
+      has('max attempts') ||
+      has('pin mismatch') ||
+      has('sas verification')) {
+    return "The codes didn't match. Check the digits, or start again with a "
+        'new code.';
+  }
+  if (has('exactly 6 digits')) return 'Enter all 6 digits of the PIN.';
+  if (has('host:port')) {
+    return 'Enter the address as shown on the other device, '
+        'for example 192.168.1.42:52188.';
+  }
+  if (has('invalid scheme') || has('pairing uri') || has('base64url')) {
+    return "That isn't a complete Near Share link. Copy it again from the "
+        'other device.';
+  }
+  if (has('does not match public key') || has('cbor codec')) {
+    return "That pairing link isn't valid. Ask for a new one.";
+  }
+  if (has('public key mismatch')) {
+    return "This device's identity doesn't match the one you paired with. "
+        'Pair again to continue.';
+  }
+  if (has('peer not found')) return 'That device is no longer nearby.';
+  if (has('storage')) return 'The receiving device is out of space.';
+  if (has('hash verification') || has('hashmismatch')) {
+    return 'A file was damaged on the way and was not saved. Send it again.';
+  }
+  if (has('rejected by peer')) return 'The other device declined.';
+  if (has('transfer cancelled')) return 'Cancelled before it finished.';
+  if (has('no files to send')) return 'There are no files in that selection.';
+  if (has('has not been started')) {
+    return 'Near Share is still starting. Try again in a moment.';
+  }
+  if (has('timed out') || has('handshake') || has('no reachable')) {
+    return "Couldn't reach the other device. Check that both are on the same "
+        'network and Near Share is open.';
+  }
+  if (has('transport error')) {
+    return 'The connection was lost before it finished.';
+  }
+  final cleaned = raw
+      .replaceFirst(
+        RegExp(r'^(AnyhowException|PlatformException|Exception|FrbException)'),
+        '',
+      )
+      .replaceAll(RegExp(r'^[:(\s]+|[)\s]+$'), '')
+      .split('\n')
+      .first;
+  return cleaned.isEmpty ? 'Something went wrong. Try again.' : cleaned;
+}
+
+/// One file in a list: type icon, name, and an optional size or action.
+class FileRow extends StatelessWidget {
+  const FileRow({
+    required this.name,
+    this.icon,
+    this.size,
+    this.trailing,
+    super.key,
+  });
+
+  final String name;
+
+  /// Overrides the icon chosen from the file extension.
+  final String? icon;
+  final int? size;
   final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
-    final prism = context.prism;
+    final text = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.fromLTRB(16, 6, trailing == null ? 16 : 4, 6),
       child: Row(
         children: [
+          ThemedSvg(
+            icon ?? AppAssets.fileSvgForName(name),
+            width: 26,
+            height: 26,
+          ),
+          const SizedBox(width: 12),
           Expanded(
             child: Text(
-              title.toUpperCase(),
-              style: AppTypography.overline(prism.inkMuted),
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: text.titleSmall,
             ),
           ),
+          if (size != null) ...[
+            const SizedBox(width: 12),
+            Text(formatBytes(size!), style: text.bodySmall),
+          ],
           ?trailing,
         ],
       ),
     );
   }
+}
+
+/// Placeholder while a list loads.
+class LoadingBlock extends StatelessWidget {
+  const LoadingBlock({super.key});
+
+  @override
+  Widget build(BuildContext context) => const Padding(
+    padding: EdgeInsets.symmetric(vertical: 80),
+    child: Center(child: CircularProgressIndicator()),
+  );
 }

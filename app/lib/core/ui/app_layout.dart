@@ -12,79 +12,144 @@ enum WindowSizeClass {
   expanded,
 }
 
-/// Constrained spacing scale (`4/8/12/16/24/32/48`) and responsive width tokens.
+/// Corner radii, from outermost to innermost.
+abstract final class AppRadius {
+  static const double sheet = 32;
+  static const double panel = 24;
+  static const double row = 16;
+}
+
+/// Breakpoints and page gutters.
 abstract final class AppSpacing {
-  /// Extra-small 4dp tight coupling unit.
-  static const double xs = 4;
-
-  /// Small 8dp element gap unit.
-  static const double sm = 8;
-
-  /// Medium 12dp compact card gap unit.
-  static const double md = 12;
-
-  /// Standard 16dp component padding unit.
-  static const double lg = 16;
-
-  /// Large 24dp section separation unit.
-  static const double xl = 24;
-
-  /// Extra-large 32dp workspace separation unit.
-  static const double xxl = 32;
-
-  /// Major 48dp hero separation unit.
-  static const double xxxl = 48;
-
-  /// Maximum width for 2-column Bento enterprise workspaces on large screens.
-  static const double maxContentWidth = 1080;
-
-  /// Compact-to-medium responsive width threshold.
   static const double mediumBreakpoint = 600;
-
-  /// Medium-to-expanded responsive width threshold.
   static const double expandedBreakpoint = 840;
 
-  /// Resolves the [WindowSizeClass] for a given constraint [width].
   static WindowSizeClass sizeClassForWidth(double width) {
     if (width >= expandedBreakpoint) return WindowSizeClass.expanded;
     if (width >= mediumBreakpoint) return WindowSizeClass.medium;
     return WindowSizeClass.compact;
   }
 
-  /// Returns adaptive page gutters for the given constraint [width].
-  static EdgeInsets pagePaddingForWidth(double width) {
-    return switch (sizeClassForWidth(width)) {
-      WindowSizeClass.compact => const EdgeInsets.fromLTRB(16, 12, 16, 32),
-      WindowSizeClass.medium => const EdgeInsets.fromLTRB(24, 16, 24, 36),
-      WindowSizeClass.expanded => const EdgeInsets.fromLTRB(32, 20, 32, 40),
-    };
-  }
+  static double gutterForWidth(double width) =>
+      sizeClassForWidth(width) == WindowSizeClass.compact ? 16 : 32;
 }
 
-/// Centered responsive body wrapper that prevents edge-to-edge stretching on
-/// ultrawide desktop windows.
-class ResponsivePageBody extends StatelessWidget {
-  /// Creates a [ResponsivePageBody].
-  const ResponsivePageBody({
-    required this.child,
-    this.maxWidth = AppSpacing.maxContentWidth,
+/// A scrolling page: a large title, optional actions, then [children] in a
+/// centred column no wider than [maxWidth].
+class AppPage extends StatelessWidget {
+  const AppPage({
+    required this.title,
+    required this.children,
+    this.actions = const [],
+    this.leading,
+    this.maxWidth = 760,
     super.key,
   });
 
-  /// Content widget constrained to [maxWidth].
-  final Widget child;
-
-  /// Maximum width allowed for [child].
+  final String title;
+  final List<Widget> actions;
+  final Widget? leading;
+  final List<Widget> children;
   final double maxWidth;
 
   @override
   Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: maxWidth),
-        child: child,
+    return Scaffold(
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final gutter = AppSpacing.gutterForWidth(constraints.maxWidth);
+          final safe = MediaQuery.paddingOf(context);
+          return SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              gutter + safe.left,
+              safe.top + (gutter > 16 ? 28 : 12),
+              gutter + safe.right,
+              safe.bottom + 28,
+            ),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: maxWidth),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    PageHeader(
+                      title: title,
+                      leading: leading,
+                      actions: actions,
+                    ),
+                    const SizedBox(height: 20),
+                    ...children,
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
       ),
+    );
+  }
+}
+
+/// Large page title with optional leading and trailing controls.
+class PageHeader extends StatelessWidget {
+  const PageHeader({
+    required this.title,
+    this.subtitle,
+    this.leading,
+    this.actions = const [],
+    super.key,
+  });
+
+  final String title;
+  final String? subtitle;
+  final Widget? leading;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    // The title is already large, so it needs less extra scaling to be read.
+    final heading = MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.4,
+      child: Semantics(
+        header: true,
+        child: Text(title, style: text.headlineMedium),
+      ),
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Actions move below the title when they no longer fit beside it.
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 8,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (leading != null) ...[leading!, const SizedBox(width: 8)],
+                  Flexible(child: heading),
+                ],
+              ),
+            ),
+            if (actions.isNotEmpty)
+              Row(mainAxisSize: MainAxisSize.min, children: actions),
+          ],
+        ),
+        if (subtitle != null)
+          Text(
+            subtitle!,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: text.bodyMedium,
+          ),
+      ],
     );
   }
 }
@@ -104,11 +169,40 @@ String formatDeviceModel(String model) {
 }
 
 /// Formats a hex Ed25519 public key or device ID into a concise audit-grade
-/// fingerprint (e.g., `ed25519:4f9a…c21e`).
-String formatKeyFingerprint(String hex, {String prefix = 'ed25519'}) {
+/// fingerprint (e.g., `4f9a…c21e`).
+String formatKeyFingerprint(String hex) {
   final clean = hex.trim().toLowerCase();
-  if (clean.length <= 10) return '$prefix:$clean';
-  final head = clean.substring(0, 4);
-  final tail = clean.substring(clean.length - 4);
-  return '$prefix:$head…$tail';
+  if (clean.length <= 12) return clean;
+  return '${clean.substring(0, 6)}…${clean.substring(clean.length - 6)}';
+}
+
+/// Formats an epoch timestamp relative to now, e.g. `Today, 14:32`.
+String formatWhen(BuildContext context, int epochSec, {DateTime? now}) {
+  final at = DateTime.fromMillisecondsSinceEpoch(epochSec * 1000);
+  final today = now ?? DateTime.now();
+  final l10n = MaterialLocalizations.of(context);
+  final time = l10n.formatTimeOfDay(
+    TimeOfDay.fromDateTime(at),
+    alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+  );
+  // Compare calendar days in UTC so daylight saving changes do not matter.
+  final days = DateTime.utc(
+    today.year,
+    today.month,
+    today.day,
+  ).difference(DateTime.utc(at.year, at.month, at.day)).inDays;
+  return switch (days) {
+    0 => 'Today, $time',
+    1 => 'Yesterday, $time',
+    _ => '${l10n.formatShortDate(at)}, $time',
+  };
+}
+
+/// Formats a remaining duration, e.g. `about 2 min left`.
+String formatTimeLeft(Duration left) {
+  if (left.inSeconds < 60) return '${left.inSeconds} s left';
+  if (left.inMinutes < 60) {
+    return 'about ${(left.inSeconds / 60).round()} min left';
+  }
+  return 'about ${(left.inMinutes / 60).toStringAsFixed(1)} h left';
 }

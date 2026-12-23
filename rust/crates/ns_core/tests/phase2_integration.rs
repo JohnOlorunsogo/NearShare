@@ -51,6 +51,31 @@ async fn qr_pairing_pins_key_and_discovers_without_mdns() {
 }
 
 #[tokio::test]
+async fn previewing_a_link_does_not_pair() {
+    let (_dir_a, a) = spawn_engine([13u8; 32], "Opener").await;
+    let (_dir_b, b) = spawn_engine([14u8; 32], "Displayer").await;
+
+    let qr = b.create_pairing_qr(300).await.unwrap();
+    let preview = ns_core::preview_pairing_uri(&qr.uri, 0).unwrap();
+    assert_eq!(preview.id, *b.device_id());
+    assert_eq!(preview.name, "Displayer");
+    assert_eq!(preview.hotspot_ssid, None);
+    assert!(a.nearby_peers().await.is_empty());
+
+    let expired = ns_core::preview_pairing_uri(&qr.uri, qr.expires_at + 1);
+    assert!(expired.unwrap_err().to_string().contains("expired"));
+
+    // A link must not show one device's ID while pinning another's key.
+    let mut forged = ns_proto::decode_pairing_uri(&qr.uri, 0).unwrap();
+    forged.pubkey = a.public_key_bytes();
+    let forged = ns_proto::encode_pairing_uri(&forged).unwrap();
+    assert!(ns_core::preview_pairing_uri(&forged, 0).is_err());
+
+    a.shutdown().await;
+    b.shutdown().await;
+}
+
+#[tokio::test]
 async fn pin_pairing_spake2_succeeds_and_skips_sas_on_transfer() {
     let (dir_a, a) = spawn_engine([21u8; 32], "Alice").await;
     let (dir_b, b) = spawn_engine([22u8; 32], "Bob").await;

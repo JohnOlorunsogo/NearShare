@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../platform/network_shim.dart';
+import '../platform/proximity_shim.dart';
 import '../platform/share_intent_shim.dart';
 import '../security/identity_seed_store.dart';
 import 'engine_models.dart';
@@ -87,10 +88,24 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
     if (trimmed.isEmpty) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_nameKey, trimmed);
-    await ref.read(engineRepositoryProvider).setDeviceName(trimmed);
     final current = state.value;
     if (current != null) {
       state = AsyncData(current.copyWith(deviceName: trimmed));
+    }
+    await _pushToEngine(() async {
+      await ref.read(engineRepositoryProvider).setDeviceName(trimmed);
+      await ref.read(networkShimProvider).updateDeviceName(trimmed);
+    });
+  }
+
+  /// Applies a saved preference to the running engine. If the engine is not
+  /// running, the preference is picked up the next time it starts.
+  Future<void> _pushToEngine(Future<void> Function() apply) async {
+    if (!ref.read(engineBootstrapProvider).hasValue) return;
+    try {
+      await apply();
+    } catch (e) {
+      _log.warning('Could not apply setting to the engine: $e');
     }
   }
 
@@ -98,11 +113,13 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
   Future<void> setAutoAcceptTrusted(bool enabled) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_autoAcceptKey, enabled);
-    await ref.read(engineRepositoryProvider).setAutoAcceptTrusted(enabled);
     final current = state.value;
     if (current != null) {
       state = AsyncData(current.copyWith(autoAcceptTrusted: enabled));
     }
+    await _pushToEngine(
+      () => ref.read(engineRepositoryProvider).setAutoAcceptTrusted(enabled),
+    );
   }
 
   /// Updates and persists the application [ThemeMode].
@@ -146,10 +163,19 @@ final appSettingsProvider =
       AppSettingsNotifier.new,
     );
 
-/// Starts the Rust engine once on boot and returns `EngineStartInfo`.
+/// Native discovery bridge, shared so a renamed device can be re-announced.
+final networkShimProvider = Provider<NetworkShim>(
+  (ref) => NetworkShim(ref.watch(engineRepositoryProvider)),
+);
+
+/// Starts the Rust engine once and returns `EngineStartInfo`.
+///
+/// Settings are read, not watched: restarting the engine because a preference
+/// changed would drop every running transfer. `AppSettingsNotifier` pushes
+/// changes to the live engine instead. Invalidate this provider to retry.
 final engineBootstrapProvider = FutureProvider<EngineStartInfo>((ref) async {
   final repo = ref.watch(engineRepositoryProvider);
-  final settings = await ref.watch(appSettingsProvider.future);
+  final settings = await ref.read(appSettingsProvider.future);
   final seed = await IdentitySeedStore().loadOrCreateSeed();
   final supportDir = await getApplicationSupportDirectory();
 
@@ -164,7 +190,10 @@ final engineBootstrapProvider = FutureProvider<EngineStartInfo>((ref) async {
     autoAcceptTrusted: settings.autoAcceptTrusted,
   );
 
-  final shim = NetworkShim(repo);
+  // Thermal readings arrive whether or not a Bluetooth scan was ever started.
+  ref.read(proximityShimProvider).attachHandlers();
+
+  final shim = ref.read(networkShimProvider);
   await shim.start(
     deviceId: info.deviceId,
     pubkeyHex: info.pubkeyHex,
@@ -181,210 +210,327 @@ final engineBootstrapProvider = FutureProvider<EngineStartInfo>((ref) async {
 });
 
 /// Aggregated live UI state driven by `EngineRepository.events()`.
+@immutable
 class EngineUiState {
   const EngineUiState({
     this.peers = const {},
     this.activeTransfers = const {},
-    this.pendingSas,
-    this.pendingOffer,
+    this.sasQueue = const [],
+    this.offerQueue = const [],
+    this.lastPaired,
   });
 
   final Map<String, Peer> peers;
   final Map<String, ActiveTransfer> activeTransfers;
-  final SasPrompt? pendingSas;
-  final IncomingOffer? pendingOffer;
+
+  /// Security codes waiting for an answer, oldest first.
+  final List<SasPrompt> sasQueue;
+
+  /// Incoming offers waiting for an answer, oldest first.
+  final List<IncomingOffer> offerQueue;
+
+  /// The most recent pairing event. A new instance is emitted every time.
+  final PeerPairedEvent? lastPaired;
+
+  SasPrompt? get pendingSas => sasQueue.firstOrNull;
+  IncomingOffer? get pendingOffer => offerQueue.firstOrNull;
 
   List<Peer> get peerList => peers.values.toList(growable: false);
+
+  /// Transfers of this session, newest first.
   List<ActiveTransfer> get transferList =>
-      activeTransfers.values.toList(growable: false);
+      activeTransfers.values.toList(growable: false).reversed.toList();
 
   EngineUiState copyWith({
     Map<String, Peer>? peers,
     Map<String, ActiveTransfer>? activeTransfers,
-    SasPrompt? Function()? pendingSas,
-    IncomingOffer? Function()? pendingOffer,
+    List<SasPrompt>? sasQueue,
+    List<IncomingOffer>? offerQueue,
+    PeerPairedEvent? lastPaired,
   }) {
     return EngineUiState(
       peers: peers ?? this.peers,
       activeTransfers: activeTransfers ?? this.activeTransfers,
-      pendingSas: pendingSas != null ? pendingSas() : this.pendingSas,
-      pendingOffer: pendingOffer != null ? pendingOffer() : this.pendingOffer,
+      sasQueue: sasQueue ?? this.sasQueue,
+      offerQueue: offerQueue ?? this.offerQueue,
+      lastPaired: lastPaired ?? this.lastPaired,
     );
   }
 }
 
 class EngineUiNotifier extends Notifier<EngineUiState> {
-  StreamSubscription<EngineEvent>? _sub;
+  /// Finish events that arrived before `send…` returned the transfer's ID.
+  final Map<String, TransferFinishedEvent> _earlyFinishes = {};
 
   @override
   EngineUiState build() {
     final repo = ref.watch(engineRepositoryProvider);
-    final boot = ref.watch(engineBootstrapProvider);
-    if (boot.hasValue) {
-      _sub?.cancel();
-      _sub = repo.events().listen(_onEvent);
-      ref.onDispose(() => _sub?.cancel());
+    final ready = ref.watch(engineBootstrapProvider.select((b) => b.hasValue));
+    _earlyFinishes.clear();
+    if (ready) {
+      final sub = repo.events().listen(
+        _onEvent,
+        onError: (Object e) => _log.warning('Engine event stream error: $e'),
+      );
+      ref.onDispose(sub.cancel);
       unawaited(_loadInitialPeers(repo));
     }
     return const EngineUiState();
   }
 
   Future<void> _loadInitialPeers(EngineRepository repo) async {
-    final initial = await repo.nearbyPeers();
-    if (initial.isEmpty) return;
-    final updated = Map<String, Peer>.from(state.peers);
-    for (final p in initial) {
-      updated[p.id] = p;
+    try {
+      final initial = await repo.nearbyPeers();
+      if (!ref.mounted || initial.isEmpty) return;
+      // Events that arrived meanwhile are newer than this snapshot.
+      state = state.copyWith(
+        peers: {for (final p in initial) p.id: p, ...state.peers},
+      );
+    } catch (e) {
+      _log.warning('Could not load nearby peers: $e');
     }
-    state = state.copyWith(peers: updated);
+  }
+
+  void _putTransfer(ActiveTransfer transfer) {
+    state = state.copyWith(
+      activeTransfers: {
+        ...state.activeTransfers,
+        transfer.transferId: transfer,
+      },
+    );
   }
 
   void _onEvent(EngineEvent event) {
     switch (event) {
       case PeerFoundEvent(:final peer):
-        final next = Map<String, Peer>.from(state.peers)..[peer.id] = peer;
-        state = state.copyWith(peers: next);
+        state = state.copyWith(peers: {...state.peers, peer.id: peer});
       case PeerLostEvent(:final peerId):
-        final next = Map<String, Peer>.from(state.peers)..remove(peerId);
-        state = state.copyWith(peers: next);
+        state = state.copyWith(peers: {...state.peers}..remove(peerId));
       case SasRequiredEvent(:final prompt):
-        state = state.copyWith(pendingSas: () => prompt);
+        state = state.copyWith(sasQueue: [...state.sasQueue, prompt]);
       case IncomingOfferEvent(:final offer):
-        state = state.copyWith(pendingOffer: () => offer);
-      case TransferProgressEvent(
-        :final transferId,
-        :final bytesDone,
-        :final totalBytes,
-        :final filesDone,
-        :final totalFiles,
-        :final speedBps,
-      ):
-        final next = Map<String, ActiveTransfer>.from(state.activeTransfers);
-        final prev = next[transferId];
-        final updatedSamples = <double>[
-          ...?prev?.speedSamples,
-          speedBps.toDouble(),
-        ];
-        final cappedSamples = updatedSamples.length > 24
-            ? updatedSamples.sublist(updatedSamples.length - 24)
-            : updatedSamples;
-        next[transferId] =
-            (prev ??
-                    ActiveTransfer(
-                      transferId: transferId,
-                      peerName: 'Peer',
-                      bytesDone: 0,
-                      totalBytes: totalBytes,
-                      filesDone: 0,
-                      totalFiles: totalFiles,
-                      speedBps: 0,
-                      status: 'in_progress',
-                    ))
-                .copyWith(
-                  bytesDone: bytesDone,
-                  totalBytes: totalBytes,
-                  filesDone: filesDone,
-                  totalFiles: totalFiles,
-                  speedBps: speedBps,
-                  speedSamples: cappedSamples,
-                  status: 'in_progress',
-                );
-        state = state.copyWith(activeTransfers: next);
-      case TransferFinishedEvent(
-        :final transferId,
-        :final status,
-        :final error,
-      ):
-        final next = Map<String, ActiveTransfer>.from(state.activeTransfers);
-        final prev = next[transferId];
-        if (prev != null) {
-          next[transferId] = prev.copyWith(status: status, error: error);
-        }
-        state = state.copyWith(activeTransfers: next);
-        ref.invalidate(historyProvider);
-        ref.invalidate(knownDevicesProvider);
+        state = state.copyWith(offerQueue: [...state.offerQueue, offer]);
+      case TransferProgressEvent():
+        _onProgress(event);
+      case TransferFinishedEvent():
+        _onFinished(event);
       case PeerPairedEvent():
+        state = state.copyWith(lastPaired: event);
         ref.invalidate(knownDevicesProvider);
     }
   }
 
-  Future<String> sendFds(Peer peer, List<SharedFdItem> fds) async {
-    final repo = ref.read(engineRepositoryProvider);
-    final tid = await repo.sendFds(peerId: peer.id, fds: fds);
-    final next = Map<String, ActiveTransfer>.from(state.activeTransfers);
-    next[tid] = ActiveTransfer(
-      transferId: tid,
-      peerName: peer.name,
-      bytesDone: 0,
-      totalBytes: fds.fold<int>(0, (sum, f) => sum + f.size),
-      filesDone: 0,
-      totalFiles: fds.length,
-      speedBps: 0,
-      status: 'pending',
+  void _onProgress(TransferProgressEvent event) {
+    final prev = state.activeTransfers[event.transferId];
+    // A late tick must not bring a finished transfer back to life.
+    if (prev != null && prev.isTerminal) return;
+    final samples = [...?prev?.speedSamples, event.speedBps.toDouble()];
+    final base =
+        prev ??
+        ActiveTransfer(
+          transferId: event.transferId,
+          peerName: ActiveTransfer.unknownPeer,
+          bytesDone: 0,
+          totalBytes: 0,
+          filesDone: 0,
+          totalFiles: 0,
+          speedBps: 0,
+          status: 'in_progress',
+        );
+    _putTransfer(
+      base.copyWith(
+        bytesDone: event.bytesDone,
+        totalBytes: event.totalBytes,
+        filesDone: event.filesDone,
+        totalFiles: event.totalFiles,
+        speedBps: event.speedBps,
+        speedSamples: samples.length > 40
+            ? samples.sublist(samples.length - 40)
+            : samples,
+        status: 'in_progress',
+      ),
     );
-    state = state.copyWith(activeTransfers: next);
+    // Auto-accepted transfers start without an offer, so look up who it is.
+    if (prev == null) unawaited(_identifyTransfer(event.transferId));
+  }
+
+  Future<void> _identifyTransfer(String transferId) async {
+    try {
+      final history = await ref
+          .read(engineRepositoryProvider)
+          .getHistory(limit: 20);
+      if (!ref.mounted) return;
+      final record = history.where((r) => r.id == transferId).firstOrNull;
+      final current = state.activeTransfers[transferId];
+      if (record == null || current == null) return;
+      _putTransfer(
+        current.copyWith(
+          peerName: record.peerName,
+          isSend: record.direction == 'send',
+        ),
+      );
+    } catch (e) {
+      _log.fine('Could not identify transfer $transferId: $e');
+    }
+  }
+
+  void _onFinished(TransferFinishedEvent event) {
+    final id = event.transferId;
+    // The peer may have given up while we were still being asked.
+    state = state.copyWith(
+      sasQueue: [
+        for (final p in state.sasQueue)
+          if (p.sessionId != id) p,
+      ],
+      offerQueue: [
+        for (final o in state.offerQueue)
+          if (o.transferId != id) o,
+      ],
+    );
+    final prev = state.activeTransfers[id];
+    if (prev != null) {
+      _putTransfer(prev.copyWith(status: event.status, error: event.error));
+    } else {
+      _earlyFinishes[id] = event;
+    }
+    ref
+      ..invalidate(historyProvider)
+      ..invalidate(knownDevicesProvider);
+  }
+
+  /// Registers an outgoing transfer, keeping anything the engine already
+  /// reported about it while the call to start it was still in flight.
+  void _registerOutgoing(
+    String id,
+    Peer peer, {
+    required int files,
+    required int bytes,
+  }) {
+    final early = _earlyFinishes.remove(id);
+    final existing = state.activeTransfers[id];
+    final transfer =
+        existing?.copyWith(peerName: peer.name, isSend: true) ??
+        ActiveTransfer(
+          transferId: id,
+          peerName: peer.name,
+          bytesDone: 0,
+          totalBytes: bytes,
+          filesDone: 0,
+          totalFiles: files,
+          speedBps: 0,
+          status: 'pending',
+        );
+    _putTransfer(
+      early == null
+          ? transfer
+          : transfer.copyWith(status: early.status, error: early.error),
+    );
+  }
+
+  Future<String> sendFds(Peer peer, List<SharedFdItem> fds) async {
+    final tid = await ref
+        .read(engineRepositoryProvider)
+        .sendFds(peerId: peer.id, fds: fds);
+    _registerOutgoing(
+      tid,
+      peer,
+      files: fds.length,
+      bytes: fds.fold<int>(0, (sum, f) => sum + f.size),
+    );
     return tid;
   }
 
   Future<String> sendFiles(Peer peer, List<String> paths) async {
-    final repo = ref.read(engineRepositoryProvider);
-    final tid = await repo.sendFiles(peerId: peer.id, filePaths: paths);
-    final next = Map<String, ActiveTransfer>.from(state.activeTransfers);
-    next[tid] = ActiveTransfer(
-      transferId: tid,
-      peerName: peer.name,
-      bytesDone: 0,
-      totalBytes: 0,
-      filesDone: 0,
-      totalFiles: paths.length,
-      speedBps: 0,
-      status: 'pending',
-    );
-    state = state.copyWith(activeTransfers: next);
+    final tid = await ref
+        .read(engineRepositoryProvider)
+        .sendFiles(peerId: peer.id, filePaths: paths);
+    _registerOutgoing(tid, peer, files: paths.length, bytes: 0);
     return tid;
   }
 
-  Future<void> confirmSas({required bool matches, required bool trust}) async {
-    final prompt = state.pendingSas;
-    if (prompt == null) return;
-    state = state.copyWith(pendingSas: () => null);
-    await ref
-        .read(engineRepositoryProvider)
-        .confirmSas(
-          sessionId: prompt.sessionId,
-          matches: matches,
-          trust: trust,
-        );
-    if (trust) {
-      ref.invalidate(knownDevicesProvider);
+  /// Answers one specific security prompt.
+  Future<void> confirmSas(
+    String sessionId, {
+    required bool matches,
+    required bool trust,
+  }) async {
+    if (!state.sasQueue.any((p) => p.sessionId == sessionId)) return;
+    state = state.copyWith(
+      sasQueue: [
+        for (final p in state.sasQueue)
+          if (p.sessionId != sessionId) p,
+      ],
+    );
+    try {
+      await ref
+          .read(engineRepositoryProvider)
+          .confirmSas(sessionId: sessionId, matches: matches, trust: trust);
+    } catch (e) {
+      _log.warning('Security prompt is no longer active: $e');
     }
+    if (trust) ref.invalidate(knownDevicesProvider);
   }
 
-  Future<void> respondOffer({required bool accept}) async {
-    final offer = state.pendingOffer;
+  /// Accepts or declines one specific offer.
+  Future<void> respondOffer(String transferId, {required bool accept}) async {
+    final offer = state.offerQueue
+        .where((o) => o.transferId == transferId)
+        .firstOrNull;
     if (offer == null) return;
-    state = state.copyWith(pendingOffer: () => null);
+    state = state.copyWith(
+      offerQueue: [
+        for (final o in state.offerQueue)
+          if (o.transferId != transferId) o,
+      ],
+    );
     if (accept) {
-      final next = Map<String, ActiveTransfer>.from(state.activeTransfers);
-      next[offer.transferId] = ActiveTransfer(
-        transferId: offer.transferId,
-        peerName: offer.peerName,
-        bytesDone: 0,
-        totalBytes: offer.totalBytes,
-        filesDone: 0,
-        totalFiles: offer.files.length,
-        speedBps: 0,
-        status: 'in_progress',
+      _putTransfer(
+        ActiveTransfer(
+          transferId: offer.transferId,
+          peerName: offer.peerName,
+          isSend: false,
+          bytesDone: 0,
+          totalBytes: offer.totalBytes,
+          filesDone: 0,
+          totalFiles: offer.files.length,
+          speedBps: 0,
+          status: 'in_progress',
+        ),
       );
-      state = state.copyWith(activeTransfers: next);
     }
-    await ref
-        .read(engineRepositoryProvider)
-        .respondOffer(transferId: offer.transferId, accept: accept);
+    try {
+      await ref
+          .read(engineRepositoryProvider)
+          .respondOffer(transferId: transferId, accept: accept);
+    } catch (e) {
+      _failLocally(transferId, 'The sender is no longer connected.');
+      _log.warning('Could not respond to offer: $e');
+    }
   }
 
   Future<void> cancelTransfer(String transferId) async {
-    await ref.read(engineRepositoryProvider).cancelTransfer(transferId);
+    try {
+      await ref.read(engineRepositoryProvider).cancelTransfer(transferId);
+    } catch (e) {
+      // The engine no longer knows this transfer, so nothing else will end it.
+      _failLocally(transferId, 'This transfer had already stopped.');
+    }
+  }
+
+  void _failLocally(String transferId, String message) {
+    final current = state.activeTransfers[transferId];
+    if (current == null || current.isTerminal) return;
+    _putTransfer(current.copyWith(status: 'failed', error: message));
+  }
+
+  /// Removes finished transfers from this session's list. History keeps them.
+  void clearFinished() {
+    state = state.copyWith(
+      activeTransfers: {
+        for (final e in state.activeTransfers.entries)
+          if (!e.value.isTerminal) e.key: e.value,
+      },
+    );
   }
 }
 
@@ -410,7 +556,10 @@ class PendingShareNotifier extends Notifier<List<SharedFdItem>> {
 
   @override
   List<SharedFdItem> build() {
-    _shim.listen((items) => state = items);
+    _shim.listen((items) {
+      unawaited(_shim.closeFds(state));
+      state = items;
+    });
     unawaited(_loadInitial());
     return const [];
   }
@@ -422,8 +571,15 @@ class PendingShareNotifier extends Notifier<List<SharedFdItem>> {
     }
   }
 
-  void setItems(List<SharedFdItem> items) => state = items;
-  void clear() => state = const [];
+  /// Forgets the items after they were handed to the engine, which now owns
+  /// (and closes) their file descriptors.
+  void markSent() => state = const [];
+
+  /// Drops items that were never sent and closes their file descriptors.
+  void discard() {
+    unawaited(_shim.closeFds(state));
+    state = const [];
+  }
 }
 
 final pendingShareItemsProvider =
@@ -438,6 +594,14 @@ class StagedFilesNotifier extends Notifier<List<String>> {
 
   /// Replaces the currently staged file paths.
   void setPaths(List<String> paths) => state = List.unmodifiable(paths);
+
+  /// Adds [paths], skipping any that are already staged.
+  void addPaths(List<String> paths) =>
+      state = List.unmodifiable({...state, ...paths});
+
+  /// Removes a single staged path.
+  void remove(String path) =>
+      state = List.unmodifiable(state.where((p) => p != path));
 
   /// Clears all staged file paths.
   void clear() => state = const [];

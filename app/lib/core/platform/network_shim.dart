@@ -15,6 +15,7 @@ class NetworkShim {
   static const _channel = MethodChannel('dev.nearshare.app/network');
   final EngineRepository _repository;
   final _log = Logger('NetworkShim');
+  Map<String, Object>? _announcement;
 
   Future<void> start({
     required String deviceId,
@@ -34,19 +35,31 @@ class NetworkShim {
         _log.warning('Failed to acquire MulticastLock: ${e.message}');
       }
     } else if (Platform.isIOS || Platform.isMacOS) {
-      try {
-        await _channel.invokeMethod<void>('startBonjour', {
-          'id': deviceId,
-          'fp': pubkeyHex,
-          'name': deviceName,
-          'model': deviceModel,
-          'port': port,
-        });
-      } on MissingPluginException {
-        _log.fine('Apple Bonjour/AWDL shim not registered');
-      } on PlatformException catch (e) {
-        _log.warning('Failed to start Apple Bonjour/AWDL shim: ${e.message}');
-      }
+      await _announce({
+        'id': deviceId,
+        'fp': pubkeyHex,
+        'name': deviceName,
+        'model': deviceModel,
+        'port': port,
+      });
+    }
+  }
+
+  /// Announces this device again under a new name.
+  Future<void> updateDeviceName(String name) async {
+    final current = _announcement;
+    if (current == null) return;
+    await _announce({...current, 'name': name});
+  }
+
+  Future<void> _announce(Map<String, Object> details) async {
+    _announcement = details;
+    try {
+      await _channel.invokeMethod<void>('startBonjour', details);
+    } on MissingPluginException {
+      _log.fine('Apple Bonjour/AWDL shim not registered');
+    } on PlatformException catch (e) {
+      _log.warning('Failed to start Apple Bonjour/AWDL shim: ${e.message}');
     }
   }
 

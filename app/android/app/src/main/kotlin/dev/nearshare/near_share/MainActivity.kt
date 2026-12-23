@@ -7,8 +7,10 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.os.Parcelable
 import android.provider.OpenableColumns
+import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
@@ -18,6 +20,8 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var multicastLock: WifiManager.MulticastLock? = null
     private var shareChannel: MethodChannel? = null
+    private var systemChannel: MethodChannel? = null
+    private var pendingPairLink: String? = null
     private var initialSharedFds: List<Map<String, Any>>? = null
     private var directLinkController: DirectLinkController? = null
     private var proximityController: ProximityController? = null
@@ -119,10 +123,48 @@ class MainActivity : FlutterActivity() {
                         result.success(pending ?: emptyList<Map<String, Any>>())
                     }
 
+                    "closeFds" -> {
+                        call.argument<List<Int>>("fds")?.forEach { fd ->
+                            try {
+                                ParcelFileDescriptor.adoptFd(fd).close()
+                            } catch (_: Exception) {
+                            }
+                        }
+                        result.success(null)
+                    }
+
                     else -> result.notImplemented()
                 }
             }
         }
+
+        systemChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "dev.nearshare.app/system",
+        ).apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "takePairLink" -> {
+                        val link = pendingPairLink
+                        pendingPairLink = null
+                        result.success(link)
+                    }
+
+                    "openAppSettings" -> {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", packageName, null),
+                            ),
+                        )
+                        result.success(null)
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+        }
+        intent?.let { capturePairLink(it) }
 
         // Capture any cold-launch ACTION_SEND / ACTION_SEND_MULTIPLE intent.
         intent?.let { incoming ->
@@ -136,10 +178,22 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (capturePairLink(intent)) {
+            systemChannel?.invokeMethod("onPairLink", null)
+        }
         val fds = extractSharedFds(intent)
         if (fds.isNotEmpty()) {
             shareChannel?.invokeMethod("onSharedFds", fds)
         }
+    }
+
+    /** Keeps a `nearshare://pair` link until Dart asks for it. */
+    private fun capturePairLink(intent: Intent): Boolean {
+        // Reopening from Recents repeats the old intent; that is not a new link.
+        val replayed = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (intent.action != Intent.ACTION_VIEW || replayed) return false
+        pendingPairLink = intent.dataString ?: return false
+        return true
     }
 
     private fun extractSharedFds(intent: Intent): List<Map<String, Any>> {
