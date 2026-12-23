@@ -660,7 +660,7 @@ where
             (download_dir.clone(), safe.clone(), safe)
         };
 
-        let part_path = target_dir.join(format!(".{transfer_id}.{}.{safe_name}.nspart", meta.id));
+        let part_path = part_path(&target_dir, transfer_id, meta.id, &safe_name);
         let final_path = unique_destination_path(&target_dir, &safe_name);
 
         let resume_offset = if let Some(ref prev) = existing {
@@ -918,9 +918,39 @@ where
                 _ => TransferStatus::Failed,
             };
             let _ = store.update_transfer_status(transfer_id, status, Some(unix_now()));
+            if status == TransferStatus::Cancelled {
+                // Nobody resumes a cancelled transfer.
+                for state in file_states.values() {
+                    let _ = tokio::fs::remove_file(&state.part_path).await;
+                }
+            }
             Err(e)
         }
     }
+}
+
+/// Where the unfinished data of a file being received is kept.
+fn part_path(dir: &Path, transfer_id: Uuid, file_id: u32, safe_name: &str) -> PathBuf {
+    dir.join(format!(".{transfer_id}.{file_id}.{safe_name}.nspart"))
+}
+
+/// Delete what failed or cancelled transfers from more than a day ago left
+/// behind. Newer ones can still be resumed.
+pub(crate) async fn remove_stale_parts(store: &Store) -> Result<()> {
+    const KEEP_SECS: i64 = 24 * 60 * 60;
+    let cutoff = unix_now() - KEEP_SECS;
+    for t in store.list_history(1000)? {
+        let ended = matches!(t.status, TransferStatus::Cancelled | TransferStatus::Failed);
+        if t.direction != TransferDirection::Receive || !ended || t.created_at > cutoff {
+            continue;
+        }
+        for f in t.files.iter().filter(|f| f.status != TransferStatus::Completed) {
+            let Some(dir) = Path::new(&f.path).parent() else { continue };
+            let safe_name = f.name.rsplit('/').next().unwrap_or(&f.name);
+            let _ = tokio::fs::remove_file(part_path(dir, t.id, f.file_id, safe_name)).await;
+        }
+    }
+    Ok(())
 }
 
 async fn receive_single_stream(

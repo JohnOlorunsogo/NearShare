@@ -141,6 +141,10 @@ Future<String> sendFds({
 Future<void> setDeviceName({required String name}) =>
     RustLib.instance.api.crateApiEngineSetDeviceName(name: name);
 
+/// Changes where files from transfers that start after this are saved.
+Future<void> setDownloadDir({required String dir}) =>
+    RustLib.instance.api.crateApiEngineSetDownloadDir(dir: dir);
+
 Future<void> setAutoAcceptTrusted({required bool enabled}) =>
     RustLib.instance.api.crateApiEngineSetAutoAcceptTrusted(enabled: enabled);
 

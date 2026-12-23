@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:near_share/core/engine/engine_models.dart';
 import 'package:near_share/core/engine/engine_providers.dart';
+import 'package:near_share/core/platform/save_folder_shim.dart';
 import 'package:near_share/core/engine/fake_engine_repository.dart';
 import 'package:near_share/core/platform/alert_shim.dart';
 import 'package:near_share/core/platform/direct_link_shim.dart';
@@ -377,7 +378,7 @@ class _Settings extends AppSettingsNotifier {
   Future<AppSettings> build() async => const AppSettings(
     deviceName: 'Test',
     autoAcceptTrusted: false,
-    downloadDir: '/tmp/NearShare',
+    saveFolder: SaveFolder(label: '/tmp/NearShare', path: '/tmp/NearShare'),
   );
 }
 

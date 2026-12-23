@@ -171,16 +171,21 @@ class _RunningTransfer extends StatelessWidget {
                       child: Text(
                         waiting
                             ? _count(t.totalFiles)
+                            : t.isSaving
+                            ? 'Saving to your folder'
                             : '${formatBytes(t.bytesDone)} of '
                                   '${formatBytes(t.totalBytes)}, '
                                   '${t.filesDone} of ${_count(t.totalFiles)}',
                         style: text.bodySmall,
                       ),
                     ),
-                    TextButton(
-                      onPressed: onCancel,
-                      child: const Text('Cancel'),
-                    ),
+                    if (!t.isSaving)
+                      TextButton(
+                        onPressed: onCancel,
+                        child: const Text('Cancel'),
+                      )
+                    else
+                      const SizedBox(height: 48),
                   ],
                 ),
               ],

@@ -33,6 +33,7 @@ class MainActivity : FlutterActivity() {
     private var initialSharedFds: List<Map<String, Any>>? = null
     private var directLinkController: DirectLinkController? = null
     private var proximityController: ProximityController? = null
+    private var saveFolderController: SaveFolderController? = null
     private var pendingPermAction: ((Boolean) -> Unit)? = null
 
     companion object {
@@ -82,6 +83,18 @@ class MainActivity : FlutterActivity() {
                 directCtrl.onMethodCall(call, result)
             }
         }
+
+        val saveCtrl = SaveFolderController(this) { onOutcome ->
+            ensureRuntimePermissions(
+                listOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                onOutcome,
+            )
+        }
+        saveFolderController = saveCtrl
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "dev.nearshare.app/save_folder",
+        ).setMethodCallHandler(saveCtrl)
 
         val proximityChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -469,6 +482,13 @@ class MainActivity : FlutterActivity() {
         }
         pendingPermAction = onOutcome
         ActivityCompat.requestPermissions(this, missing.toTypedArray(), REQ_NEARBY_PERMS)
+    }
+
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (saveFolderController?.onActivityResult(requestCode, resultCode, data) == true) return
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onRequestPermissionsResult(

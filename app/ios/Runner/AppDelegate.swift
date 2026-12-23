@@ -4,6 +4,7 @@ import Darwin
 import Flutter
 import NetworkExtension
 import UIKit
+import UniformTypeIdentifiers
 import flutter_local_notifications
 
 @main
@@ -59,6 +60,10 @@ import flutter_local_notifications
 
     PairLinkInbox.shared.attach(
       FlutterMethodChannel(name: "dev.nearshare.app/system", binaryMessenger: messenger)
+    )
+
+    SaveFolderPicker.shared.attach(
+      FlutterMethodChannel(name: "dev.nearshare.app/save_folder", binaryMessenger: messenger)
     )
 
     let directLinkChannel = FlutterMethodChannel(
@@ -118,6 +123,123 @@ import flutter_local_notifications
     proximityChannel.setMethodCallHandler { call, result in
       prox.handle(call: call, result: result)
     }
+  }
+}
+
+/// Lets the user pick the folder for received files. The system only allows
+/// writing there while access to it is open, and only remembers it by bookmark.
+final class SaveFolderPicker: NSObject, UIDocumentPickerDelegate {
+  static let shared = SaveFolderPicker()
+
+  private var opened: [String: URL] = [:]
+  private var pending: FlutterResult?
+
+  func attach(_ channel: FlutterMethodChannel) {
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { return }
+      let token = (call.arguments as? [String: Any])?["token"] as? String
+      switch call.method {
+      case "standard":
+        result(self.standard())
+      case "choose":
+        self.choose(result)
+      case "open":
+        result(token.flatMap { self.open($0) })
+      case "release":
+        if let token, let url = self.opened.removeValue(forKey: token) {
+          url.stopAccessingSecurityScopedResource()
+        }
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  /// The app's own folder in the Files app. iOS has no shared Downloads folder
+  /// that apps may write to.
+  private func standard() -> [String: Any] {
+    let files = FileManager.default
+    let documents = files.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    // Earlier versions saved files where the Files app does not show them.
+    let hidden = files.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("NearShare")
+    for name in (try? files.contentsOfDirectory(atPath: hidden.path)) ?? []
+    where !name.hasSuffix(".nspart") {
+      try? files.moveItem(
+        at: hidden.appendingPathComponent(name),
+        to: documents.appendingPathComponent(name))
+    }
+    return [
+      "label": "On My \(UIDevice.current.model) › Near Share",
+      "path": documents.path,
+    ]
+  }
+
+  private func choose(_ result: @escaping FlutterResult) {
+    let window = UIApplication.shared.connectedScenes
+      .compactMap { ($0 as? UIWindowScene)?.windows.first { $0.isKeyWindow } }
+      .first
+    guard pending == nil, let screen = window?.rootViewController else {
+      result(FlutterError(code: "BUSY", message: "Cannot open the folder picker", details: nil))
+      return
+    }
+    pending = result
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+    picker.delegate = self
+    screen.present(picker, animated: true)
+  }
+
+  func documentPicker(
+    _ controller: UIDocumentPickerViewController,
+    didPickDocumentsAt urls: [URL]
+  ) {
+    pending?(urls.first.map { remember($0) })
+    pending = nil
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    pending?(nil)
+    pending = nil
+  }
+
+  private func remember(_ url: URL) -> Any {
+    let access = url.startAccessingSecurityScopedResource()
+    do {
+      let bookmark = try url.bookmarkData()
+      let token = bookmark.base64EncodedString()
+      if access { opened[token] = url }
+      return describe(url, token: token)
+    } catch {
+      if access { url.stopAccessingSecurityScopedResource() }
+      return FlutterError(
+        code: "SAVE_FOLDER", message: error.localizedDescription, details: nil)
+    }
+  }
+
+  /// Returns nil if the folder is gone or access to it was withdrawn.
+  private func open(_ token: String) -> [String: Any]? {
+    if let url = opened[token] { return describe(url, token: token) }
+    var stale = false
+    guard let bookmark = Data(base64Encoded: token),
+      let url = try? URL(
+        resolvingBookmarkData: bookmark,
+        bookmarkDataIsStale: &stale)
+    else { return nil }
+    let access = url.startAccessingSecurityScopedResource()
+    guard FileManager.default.isWritableFile(atPath: url.path) else {
+      if access { url.stopAccessingSecurityScopedResource() }
+      return nil
+    }
+    // A stale bookmark works this once, and must then be replaced.
+    let renewed = stale ? try? url.bookmarkData() : nil
+    let current = renewed?.base64EncodedString() ?? token
+    if access { opened[current] = url }
+    return describe(url, token: current)
+  }
+
+  private func describe(_ url: URL, token: String) -> [String: Any] {
+    ["token": token, "label": url.lastPathComponent, "path": url.path]
   }
 }
 

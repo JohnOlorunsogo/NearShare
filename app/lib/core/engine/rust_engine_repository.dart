@@ -76,6 +76,9 @@ class RustEngineRepository implements EngineRepository {
   }
 
   @override
+  Future<void> setDownloadDir(String dir) => frb.setDownloadDir(dir: dir);
+
+  @override
   Future<List<TransferRecord>> getHistory({int limit = 50}) async {
     final list = await frb.getHistory(limit: limit);
     return list.map(_mapTransfer).toList(growable: false);

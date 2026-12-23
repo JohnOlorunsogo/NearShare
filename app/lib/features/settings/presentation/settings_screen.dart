@@ -10,7 +10,6 @@ import '../../../core/ui/app_components.dart';
 import '../../../core/ui/app_icons.dart';
 import '../../../core/ui/app_layout.dart';
 import '../../../core/ui/app_motion.dart';
-import '../../../core/ui/app_typography.dart';
 
 /// Preferences for this device.
 class SettingsScreen extends ConsumerWidget {
@@ -119,12 +118,7 @@ class SettingsScreen extends ConsumerWidget {
                       ),
                     ],
                     const Divider(indent: 20, endIndent: 20),
-                    _CopyRow(
-                      icon: const ThemedSvg(AppAssets.fileFolder, width: 28),
-                      title: 'Saved to',
-                      value: s.downloadDir,
-                      copyLabel: 'Copy folder path',
-                    ),
+                    _FolderRow(settings: s),
                   ],
                 ),
               ),
@@ -206,48 +200,96 @@ class _NamePanelState extends State<_NamePanel> {
   }
 }
 
-class _CopyRow extends StatelessWidget {
-  const _CopyRow({
-    required this.icon,
-    required this.title,
-    required this.value,
-    required this.copyLabel,
-  });
+/// Shows where received files go and lets the user change it.
+class _FolderRow extends ConsumerStatefulWidget {
+  const _FolderRow({required this.settings});
 
-  final Widget icon;
-  final String title;
-  final String value;
-  final String copyLabel;
+  final AppSettings settings;
+
+  @override
+  ConsumerState<_FolderRow> createState() => _FolderRowState();
+}
+
+class _FolderRowState extends ConsumerState<_FolderRow> {
+  bool _busy = false;
+
+  Future<void> _change(Future<bool> Function() change) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final changed = await change();
+      if (!mounted || !changed) return;
+      final folder = ref.read(appSettingsProvider).value?.saveFolder;
+      if (folder != null) {
+        showNotice(context, 'New files are saved to ${folder.label}');
+      }
+    } catch (_) {
+      if (mounted) {
+        showNotice(context, "Can't save to that folder. Choose another one.");
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final text = Theme.of(context).textTheme;
+    final notifier = ref.read(appSettingsProvider.notifier);
+    final folder = widget.settings.saveFolder;
+    final missing = widget.settings.missingFolder;
+    final isCustom = folder.token != null || missing != null;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 10, 8, 10),
-      child: Row(
+      padding: const EdgeInsets.fromLTRB(20, 14, 12, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          icon,
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: Theme.of(context).textTheme.titleSmall),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  style: AppTypography.mono(color: c.inkMuted, fontSize: 12),
+          Row(
+            children: [
+              const ThemedSvg(AppAssets.fileFolder, width: 28),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Saved to', style: text.titleSmall),
+                    const SizedBox(height: 2),
+                    Text(folder.label, style: text.bodySmall),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-          IconButton(
-            tooltip: copyLabel,
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: value));
-              if (context.mounted) showNotice(context, 'Copied');
-            },
-            icon: const Icon(AppIcons.copy, size: 18),
+          if (missing != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                '"$missing" can\'t be reached right now, so files are saved '
+                'here instead.',
+                style: text.bodySmall?.copyWith(color: c.danger),
+              ),
+            ),
+          Wrap(
+            alignment: WrapAlignment.end,
+            children: [
+              if (isCustom)
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _change(() async {
+                          await notifier.resetSaveFolder();
+                          return true;
+                        }),
+                  child: const Text('Use default'),
+                ),
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => _change(notifier.chooseSaveFolder),
+                child: const Text('Change folder'),
+              ),
+            ],
           ),
         ],
       ),

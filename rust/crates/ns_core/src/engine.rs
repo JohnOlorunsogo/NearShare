@@ -206,6 +206,12 @@ impl Engine {
         engine.spawn_discovery_loops();
         engine.spawn_accept_loop();
         engine.spawn_presence_loop();
+        let store = engine.state.store.clone();
+        tokio::spawn(async move {
+            if let Err(e) = crate::transfer::remove_stale_parts(&store).await {
+                warn!(error = %e, "could not clean up old partial files");
+            }
+        });
 
         info!(
             device_id = %engine.device_id(),

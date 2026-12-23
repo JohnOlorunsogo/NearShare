@@ -618,6 +618,13 @@ pub async fn set_device_name(name: String) -> Result<()> {
     Ok(())
 }
 
+/// Changes where files from transfers that start after this are saved.
+pub async fn set_download_dir(dir: String) -> Result<()> {
+    let engine = current_engine().await?;
+    engine.set_download_dir(PathBuf::from(dir)).await?;
+    Ok(())
+}
+
 pub async fn set_auto_accept_trusted(enabled: bool) -> Result<()> {
     let engine = current_engine().await?;
     engine.set_auto_accept_trusted(enabled).await;

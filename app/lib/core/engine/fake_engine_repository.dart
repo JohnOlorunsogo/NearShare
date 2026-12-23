@@ -97,6 +97,11 @@ class FakeEngineRepository implements EngineRepository {
     emit(TransferFinishedEvent(transferId: transferId, status: 'cancelled'));
   }
 
+  String? downloadDir;
+
+  @override
+  Future<void> setDownloadDir(String dir) async => downloadDir = dir;
+
   @override
   Future<List<TransferRecord>> getHistory({int limit = 50}) async =>
       List.unmodifiable(_history.take(limit));

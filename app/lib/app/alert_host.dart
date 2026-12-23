@@ -208,9 +208,9 @@ class _AlertHostState extends ConsumerState<AlertHost>
           _ when t.isSend => "Couldn't send to ${t.peerName}",
           _ => "Couldn't receive from ${t.peerName}",
         },
-        body: done
+        body: done && error == null
             ? '$files, ${formatBytes(t.totalBytes)}'
-            : t.status == 'failed' && error != null
+            : (done || t.status == 'failed') && error != null
             ? describeError(error)
             : 'Tap to see the transfer.',
         sound: sound,
@@ -251,12 +251,14 @@ class _AlertHostState extends ConsumerState<AlertHost>
           ActiveTransfer(isSend: true) => 'Sending to ${only.peerName}',
           _ => 'Receiving from ${only.peerName}',
         },
-        body: started
+        body: only?.isSaving == true
+            ? 'Saving to your folder'
+            : started
             ? '${formatBytes(done)} of ${formatBytes(total)}, '
                   '${formatBytes(speed)}/s'
             : 'Waiting to start',
         percent: started ? (done * 100 ~/ total).clamp(0, 100) : null,
-        cancelId: only?.transferId,
+        cancelId: only?.isSaving == true ? null : only?.transferId,
       ),
     );
   }

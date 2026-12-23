@@ -187,6 +187,9 @@ class ActiveTransfer {
   /// Shown until the peer's real name is known.
   static const String unknownPeer = 'Nearby device';
 
+  /// The [status] while received files move to the user's folder.
+  static const String saving = 'saving';
+
   final String transferId;
   final String peerName;
 
@@ -211,6 +214,9 @@ class ActiveTransfer {
     if (isTerminal || speedBps <= 0 || totalBytes <= bytesDone) return null;
     return Duration(seconds: ((totalBytes - bytesDone) / speedBps).ceil());
   }
+
+  /// Whether everything has arrived and only needs to be put in place.
+  bool get isSaving => status == saving;
 
   bool get isTerminal =>
       status == 'completed' ||

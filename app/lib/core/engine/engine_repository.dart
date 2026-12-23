@@ -36,6 +36,9 @@ abstract class EngineRepository {
 
   Future<void> cancelTransfer(String transferId);
 
+  /// Changes where files from transfers that start after this are saved.
+  Future<void> setDownloadDir(String dir);
+
   Future<List<TransferRecord>> getHistory({int limit = 50});
 
   Future<List<KnownDevice>> getDevices();

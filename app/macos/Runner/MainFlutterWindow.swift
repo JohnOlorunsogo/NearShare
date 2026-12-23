@@ -48,6 +48,10 @@ class MainFlutterWindow: NSWindow {
       FlutterMethodChannel(name: "dev.nearshare.app/system", binaryMessenger: messenger)
     )
 
+    SaveFolderPicker.shared.attach(
+      FlutterMethodChannel(name: "dev.nearshare.app/save_folder", binaryMessenger: messenger)
+    )
+
     let directLinkChannel = FlutterMethodChannel(
       name: "dev.nearshare.app/direct_link",
       binaryMessenger: messenger

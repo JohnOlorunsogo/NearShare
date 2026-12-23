@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../platform/network_shim.dart';
 import '../platform/proximity_shim.dart';
+import '../platform/save_folder_shim.dart';
 import '../platform/share_intent_shim.dart';
 import '../platform/system_shim.dart';
 import '../security/identity_seed_store.dart';
@@ -31,7 +32,8 @@ class AppSettings {
   const AppSettings({
     required this.deviceName,
     required this.autoAcceptTrusted,
-    required this.downloadDir,
+    required this.saveFolder,
+    this.missingFolder,
     this.themeMode = ThemeMode.system,
     this.sounds = true,
     this.stayVisible = false,
@@ -43,8 +45,12 @@ class AppSettings {
   /// Whether incoming offers from trusted devices bypass confirmation.
   final bool autoAcceptTrusted;
 
-  /// Local filesystem directory where received files are saved.
-  final String downloadDir;
+  /// Where received files are saved.
+  final SaveFolder saveFolder;
+
+  /// The name of a chosen folder that cannot be reached, so that [saveFolder]
+  /// is the standard one for now.
+  final String? missingFolder;
 
   /// Preferred light, dark, or system appearance mode.
   final ThemeMode themeMode;
@@ -60,7 +66,6 @@ class AppSettings {
   AppSettings copyWith({
     String? deviceName,
     bool? autoAcceptTrusted,
-    String? downloadDir,
     ThemeMode? themeMode,
     bool? sounds,
     bool? stayVisible,
@@ -68,12 +73,23 @@ class AppSettings {
     return AppSettings(
       deviceName: deviceName ?? this.deviceName,
       autoAcceptTrusted: autoAcceptTrusted ?? this.autoAcceptTrusted,
-      downloadDir: downloadDir ?? this.downloadDir,
+      saveFolder: saveFolder,
+      missingFolder: missingFolder,
       themeMode: themeMode ?? this.themeMode,
       sounds: sounds ?? this.sounds,
       stayVisible: stayVisible ?? this.stayVisible,
     );
   }
+
+  /// Returns a copy that saves received files in [folder].
+  AppSettings withSaveFolder(SaveFolder folder) => AppSettings(
+    deviceName: deviceName,
+    autoAcceptTrusted: autoAcceptTrusted,
+    saveFolder: folder,
+    themeMode: themeMode,
+    sounds: sounds,
+    stayVisible: stayVisible,
+  );
 }
 
 /// Manages persisted [AppSettings] and synchronizes engine preferences.
@@ -83,16 +99,19 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
   static const _themeModeKey = 'theme_mode';
   static const _soundsKey = 'sounds';
   static const _stayVisibleKey = 'stay_visible';
+  static const _folderKey = 'save_folder';
+  static const _folderLabelKey = 'save_folder_label';
 
   @override
   Future<AppSettings> build() async {
     final prefs = await SharedPreferences.getInstance();
-    final downloads = await _defaultDownloadDir();
+    final (folder, missing) = await _loadSaveFolder(prefs);
     final storedTheme = prefs.getString(_themeModeKey);
     return AppSettings(
       deviceName: prefs.getString(_nameKey) ?? await _defaultDeviceName(),
       autoAcceptTrusted: prefs.getBool(_autoAcceptKey) ?? false,
-      downloadDir: downloads,
+      saveFolder: folder,
+      missingFolder: missing,
       themeMode: _parseThemeMode(storedTheme),
       sounds: prefs.getBool(_soundsKey) ?? true,
       stayVisible: prefs.getBool(_stayVisibleKey) ?? false,
@@ -169,6 +188,56 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
     }
   }
 
+  /// The chosen folder, or the standard one with the name of the chosen folder
+  /// if that cannot be used now, such as on a removed SD card.
+  Future<(SaveFolder, String?)> _loadSaveFolder(SharedPreferences prefs) async {
+    final shim = ref.read(saveFolderShimProvider);
+    final token = prefs.getString(_folderKey);
+    if (token == null) return (await shim.standard(), null);
+    final folder = await shim.open(token);
+    if (folder == null) {
+      return (await shim.standard(), prefs.getString(_folderLabelKey));
+    }
+    // The system may hand out a new token for the same folder.
+    await prefs.setString(_folderKey, folder.token!);
+    return (folder, null);
+  }
+
+  /// Lets the user pick where received files go. Returns `false` if they
+  /// changed their mind. Throws if the folder cannot be used.
+  Future<bool> chooseSaveFolder() async {
+    final folder = await ref.read(saveFolderShimProvider).choose();
+    if (folder == null) return false;
+    await _useSaveFolder(folder);
+    return true;
+  }
+
+  /// Goes back to the standard folder for received files.
+  Future<void> resetSaveFolder() async =>
+      _useSaveFolder(await ref.read(saveFolderShimProvider).standard());
+
+  Future<void> _useSaveFolder(SaveFolder folder) async {
+    // Transfers that are already running keep their folder.
+    if (ref.read(engineBootstrapProvider).hasValue) {
+      await ref.read(engineRepositoryProvider).setDownloadDir(folder.path);
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final previous = prefs.getString(_folderKey);
+    final token = folder.token;
+    if (token == null) {
+      await prefs.remove(_folderKey);
+      await prefs.remove(_folderLabelKey);
+    } else {
+      await prefs.setString(_folderKey, token);
+      await prefs.setString(_folderLabelKey, folder.label);
+    }
+    final current = state.value;
+    if (current != null) state = AsyncData(current.withSaveFolder(folder));
+    if (previous != null && previous != token) {
+      await ref.read(saveFolderShimProvider).release(previous);
+    }
+  }
+
   static ThemeMode _parseThemeMode(String? raw) {
     return switch (raw) {
       'light' => ThemeMode.light,
@@ -186,15 +255,6 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
       if (host.isNotEmpty && host != 'localhost') return host;
     } catch (_) {}
     return 'Near Share Device';
-  }
-
-  Future<String> _defaultDownloadDir() async {
-    try {
-      final dl = await getDownloadsDirectory();
-      if (dl != null) return '${dl.path}${Platform.pathSeparator}NearShare';
-    } catch (_) {}
-    final docs = await getApplicationDocumentsDirectory();
-    return '${docs.path}${Platform.pathSeparator}NearShare';
   }
 }
 
@@ -227,7 +287,7 @@ final engineBootstrapProvider = FutureProvider<EngineStartInfo>((ref) async {
     deviceName: settings.deviceName,
     deviceModel: Platform.operatingSystem,
     dataDir: supportDir.path,
-    downloadDir: settings.downloadDir,
+    downloadDir: settings.saveFolder.path,
     // On iOS, native Bonjour shim handles discovery to avoid restricted multicast entitlement.
     enableMdns: !Platform.isIOS,
     autoAcceptTrusted: settings.autoAcceptTrusted,
@@ -247,9 +307,29 @@ final engineBootstrapProvider = FutureProvider<EngineStartInfo>((ref) async {
   ref.onDispose(() {
     unawaited(shim.stop());
   });
+  // Files that a closed app did not get to move.
+  unawaited(
+    _exportReceived(ref).then(
+      (_) {},
+      onError: (Object e) {
+        _log.warning('Could not move received files: $e');
+      },
+    ),
+  );
   _log.info('Engine ready: ${info.deviceId} on port ${info.port}');
   return info;
 });
+
+/// Moves received files on to where the user wants them, if they are still in
+/// the app's own storage. Returns the name of the folder they could not go to,
+/// or `null` if all went well.
+Future<String?> _exportReceived(Ref ref) async {
+  final shim = ref.read(saveFolderShimProvider);
+  if (!shim.exports) return null;
+  final folder = (await ref.read(appSettingsProvider.future)).saveFolder;
+  final fallback = folder.isStaged ? await shim.standard() : folder;
+  return await shim.export(folder, fallback) ? null : folder.label;
+}
 
 /// Aggregated live UI state driven by `EngineRepository.events()`.
 @immutable
@@ -306,6 +386,7 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
 
   final Set<String> _answeredHere = {};
   final Set<String> _cancelledHere = {};
+  final Set<String> _outgoing = {};
 
   /// Whether the user answered this offer, so the other device did not
   /// withdraw it.
@@ -375,7 +456,7 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
   void _onProgress(TransferProgressEvent event) {
     final prev = state.activeTransfers[event.transferId];
     // A late tick must not bring a finished transfer back to life.
-    if (prev != null && prev.isTerminal) return;
+    if (prev != null && (prev.isTerminal || prev.isSaving)) return;
     final samples = [...?prev?.speedSamples, event.speedBps.toDouble()];
     final base =
         prev ??
@@ -439,6 +520,52 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
           if (o.transferId != id) o,
       ],
     );
+    if (event.status == 'completed' &&
+        !_outgoing.contains(id) &&
+        ref.read(saveFolderShimProvider).exports) {
+      unawaited(_saveThenEnd(event));
+    } else {
+      _end(event);
+    }
+  }
+
+  /// A received file counts as done once it is where the user wants it.
+  Future<void> _saveThenEnd(TransferFinishedEvent event) async {
+    final prev = state.activeTransfers[event.transferId];
+    if (prev != null) {
+      _putTransfer(
+        prev.copyWith(
+          status: ActiveTransfer.saving,
+          bytesDone: prev.totalBytes,
+          filesDone: prev.totalFiles,
+          speedBps: 0,
+        ),
+      );
+    }
+    String? problem;
+    try {
+      final missed = await _exportReceived(ref);
+      if (missed != null) {
+        problem = 'Could not save to "$missed", so look in Downloads.';
+      }
+    } catch (e) {
+      _log.warning('Could not move received files: $e');
+      problem =
+          'Received, but could not be saved to your folder. Near Share tries '
+          'again the next time it starts.';
+    }
+    if (!ref.mounted) return;
+    _end(
+      TransferFinishedEvent(
+        transferId: event.transferId,
+        status: event.status,
+        error: problem,
+      ),
+    );
+  }
+
+  void _end(TransferFinishedEvent event) {
+    final id = event.transferId;
     final prev = state.activeTransfers[id];
     if (prev != null) {
       _putTransfer(prev.copyWith(status: event.status, error: event.error));
@@ -458,6 +585,7 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
     required int files,
     required int bytes,
   }) {
+    _outgoing.add(id);
     final early = _earlyFinishes.remove(id);
     final existing = state.activeTransfers[id];
     final transfer =
@@ -588,7 +716,7 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
 
   void _failLocally(String transferId, String message) {
     final current = state.activeTransfers[transferId];
-    if (current == null || current.isTerminal) return;
+    if (current == null || current.isTerminal || current.isSaving) return;
     _putTransfer(current.copyWith(status: 'failed', error: message));
   }
 

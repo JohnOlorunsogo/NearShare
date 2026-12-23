@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lottie/lottie.dart';
 import 'package:near_share/core/engine/engine_models.dart';
 import 'package:near_share/core/engine/engine_providers.dart';
+import 'package:near_share/core/platform/save_folder_shim.dart';
 import 'package:near_share/core/engine/fake_engine_repository.dart';
 import 'package:near_share/core/platform/alert_shim.dart';
 import 'package:near_share/core/platform/direct_link_shim.dart';
@@ -121,6 +122,7 @@ void main() {
     ThemeMode theme = ThemeMode.light,
     FutureOr<EngineStartInfo> Function(Ref ref)? bootstrap,
     _FakeAlerts? alerts,
+    _FakeFolders? folders,
   }) {
     return ProviderScope(
       key: UniqueKey(),
@@ -128,6 +130,7 @@ void main() {
       overrides: [
         engineRepositoryProvider.overrideWithValue(fake),
         alertShimProvider.overrideWithValue(alerts ?? _FakeAlerts()),
+        saveFolderShimProvider.overrideWithValue(folders ?? _FakeFolders()),
         if (directLink != null)
           directLinkShimProvider.overrideWithValue(directLink),
         if (proximity != null)
@@ -461,6 +464,89 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       expect(alerts.log.last, 'dismiss s1');
       await tester.pumpAndSettle();
+    });
+  });
+
+  group('Save folder', () {
+    const trips = SaveFolder(
+      label: 'Pictures › Trips',
+      path: '/staging',
+      token: 'tree:trips',
+      isStaged: true,
+    );
+
+    testWidgets('can be chosen and reset', (tester) async {
+      final fake = FakeEngineRepository();
+      final folders = _FakeFolders();
+      await start(tester, app(fake, folders: folders), size: phone);
+      await tapText(tester, 'Settings');
+      expect(find.text('Use default'), findsNothing);
+
+      // Closing the picker changes nothing.
+      await tapText(tester, 'Change folder');
+      expect(fake.downloadDir, isNull);
+
+      folders.next = trips;
+      await tapText(tester, 'Change folder');
+      expect(find.text('Pictures › Trips'), findsOneWidget);
+      expect(fake.downloadDir, '/staging');
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('save_folder'), 'tree:trips');
+
+      await tapText(tester, 'Use default');
+      expect(find.text('Downloads'), findsOneWidget);
+      expect(fake.downloadDir, '/downloads');
+      expect(prefs.getString('save_folder'), isNull);
+      expect(folders.released, ['tree:trips']);
+    });
+
+    test('is found again, or replaced while it is missing', () async {
+      SharedPreferences.setMockInitialValues({
+        'device_name': 'Test',
+        'save_folder': 'tree:trips',
+        'save_folder_label': 'Pictures › Trips',
+      });
+      final folders = _FakeFolders();
+      Future<AppSettings> load() async {
+        final container = ProviderContainer(
+          overrides: [saveFolderShimProvider.overrideWithValue(folders)],
+        );
+        addTearDown(container.dispose);
+        return container.read(appSettingsProvider.future);
+      }
+
+      var settings = await load();
+      expect(settings.saveFolder.path, '/downloads');
+      expect(settings.missingFolder, 'Pictures › Trips');
+
+      folders.available['tree:trips'] = trips;
+      settings = await load();
+      expect(settings.saveFolder.path, '/staging');
+      expect(settings.missingFolder, isNull);
+    });
+
+    testWidgets('gets the files before a transfer counts as done', (
+      tester,
+    ) async {
+      final fake = FakeEngineRepository();
+      final folders = _FakeFolders(exports: true);
+      await start(tester, app(fake, folders: folders), size: phone);
+      fake.emit(_offer('t1', 'Pixel'));
+      await tester.pumpAndSettle();
+      await tapText(tester, 'Accept');
+      fake
+        ..emit(_progress('t1'))
+        ..emit(
+          const TransferFinishedEvent(transferId: 't1', status: 'completed'),
+        );
+      await tester.pumpAndSettle();
+      expect(find.text('Saving to your folder'), findsOneWidget);
+      expect(find.text('Cancel'), findsNothing);
+
+      folders.moving!.complete(false);
+      await tester.pumpAndSettle();
+      expect(find.text('Done'), findsOneWidget);
+      expect(find.textContaining('Could not save to'), findsOneWidget);
     });
   });
 
@@ -1038,9 +1124,38 @@ class _FakeSettings extends AppSettingsNotifier {
   Future<AppSettings> build() async => AppSettings(
     deviceName: 'MacBook Test',
     autoAcceptTrusted: false,
-    downloadDir: '/tmp/NearShare',
+    saveFolder: SaveFolder(label: '/tmp/NearShare', path: '/tmp/NearShare'),
     themeMode: theme,
   );
+}
+
+/// Stands in for the system's folder picker.
+class _FakeFolders extends SaveFolderShim {
+  _FakeFolders({this.exports = false});
+
+  @override
+  final bool exports;
+  SaveFolder? next;
+  final available = <String, SaveFolder>{};
+  final released = <String>[];
+  Completer<bool>? moving;
+
+  @override
+  Future<SaveFolder> standard() async =>
+      const SaveFolder(label: 'Downloads', path: '/downloads');
+
+  @override
+  Future<SaveFolder?> choose() async => next;
+
+  @override
+  Future<SaveFolder?> open(String token) async => available[token];
+
+  @override
+  Future<void> release(String token) async => released.add(token);
+
+  @override
+  Future<bool> export(SaveFolder folder, SaveFolder fallback) =>
+      (moving = Completer<bool>()).future;
 }
 
 /// Records alerts instead of involving the system.

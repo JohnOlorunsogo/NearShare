@@ -464,3 +464,109 @@ async fn renamed_device_keeps_its_name_after_reconnecting() {
     a.shutdown().await;
     b.shutdown().await;
 }
+
+fn parts_in(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "nspart"))
+        .count()
+}
+
+#[tokio::test]
+async fn cancelled_receive_uses_the_new_folder_and_leaves_nothing() {
+    let (dir_a, dir_b, a, b) = spawn_pair([41u8; 32], [42u8; 32]).await;
+    let chosen = dir_b.path().join("chosen");
+    b.set_download_dir(chosen.clone()).await.unwrap();
+
+    let file = dir_a.path().join("big.bin");
+    std::fs::File::create(&file).unwrap().set_len(8 << 30).unwrap();
+    let mut rx_a = a.subscribe();
+    let mut rx_b = b.subscribe();
+    let tid = a.send(b.device_id().clone(), vec![file]).await.unwrap();
+    for (engine, rx) in [(&a, &mut rx_a), (&b, &mut rx_b)] {
+        loop {
+            if let EngineEvent::SasRequired { session_id, .. } = next_event(rx).await {
+                engine.confirm_sas(session_id, true, false).await.unwrap();
+                break;
+            }
+        }
+    }
+    loop {
+        match next_event(&mut rx_b).await {
+            EngineEvent::IncomingOffer { transfer_id, .. } => {
+                b.respond_offer(transfer_id, true).await.unwrap();
+            }
+            EngineEvent::TransferProgress { bytes_done, .. } if bytes_done > 0 => break,
+            _ => {}
+        }
+    }
+    assert_eq!(parts_in(&chosen), 1);
+    b.cancel(tid).await.unwrap();
+    loop {
+        if let EngineEvent::TransferFinished { status, .. } = next_event(&mut rx_b).await {
+            assert_eq!(status, TransferStatus::Cancelled);
+            break;
+        }
+    }
+    assert_eq!(parts_in(&chosen), 0);
+    a.shutdown().await;
+    b.shutdown().await;
+}
+
+#[tokio::test]
+async fn old_partial_files_are_removed_at_start() {
+    let dir = TempDir::new().unwrap();
+    let downloads = dir.path().join("downloads");
+    std::fs::create_dir_all(downloads.join("Trip")).unwrap();
+    std::fs::create_dir_all(dir.path().join("data")).unwrap();
+    let store = Store::open(&dir.path().join("data").join("near_share.db")).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let mut parts = Vec::new();
+    for created_at in [now - 3 * 86_400, now - 60] {
+        let id = Uuid::new_v4();
+        let part = downloads.join("Trip").join(format!(".{id}.0.a.jpg.nspart"));
+        std::fs::write(&part, b"half").unwrap();
+        parts.push(part);
+        store
+            .create_transfer(&TransferRecord {
+                id,
+                peer_id: ns_core::Identity::from_seed([9u8; 32]).unwrap().device_id().clone(),
+                peer_name: "Device A".into(),
+                direction: TransferDirection::Receive,
+                status: TransferStatus::Failed,
+                created_at,
+                finished_at: Some(created_at),
+                total_bytes: 10,
+                files: vec![TransferFileRecord {
+                    transfer_id: id,
+                    file_id: 0,
+                    name: "Trip/a.jpg".into(),
+                    size: 10,
+                    path: downloads.join("Trip/a.jpg").to_string_lossy().into_owned(),
+                    bytes_done: 4,
+                    blake3: None,
+                    status: TransferStatus::Failed,
+                }],
+            })
+            .unwrap();
+    }
+    let engine = Engine::start(EngineConfig {
+        seed: [43u8; 32],
+        device_name: "Device".into(),
+        device_model: "TestOS".into(),
+        data_dir: dir.path().join("data"),
+        download_dir: downloads,
+        enable_mdns: false,
+        auto_accept_trusted: false,
+        bind_port: 0,
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!parts[0].exists(), "an old partial file should be removed");
+    assert!(parts[1].exists(), "a recent one can still be resumed");
+    engine.shutdown().await;
+}
