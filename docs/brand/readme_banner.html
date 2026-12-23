@@ -1,0 +1,54 @@
+<!doctype html>
+<!--
+  Source for readme_banner.png (2560x1280) and social_preview.png (1280x640).
+  Re-export both with scripts/export_readme_banner.sh.
+-->
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1280px; height: 640px; overflow: hidden; position: relative;
+         background: #07131F; color: #EDF5FA;
+         font-family: system-ui, sans-serif; }
+  canvas { position: absolute; inset: 0; width: 1280px; height: 640px; }
+  .copy { position: absolute; left: 64px; top: 0; bottom: 0; width: 450px;
+          display: flex; flex-direction: column; justify-content: center; }
+  .copy img { width: 92px; height: 92px; margin-left: -8px; }
+  h1 { font-size: 78px; line-height: 1; font-weight: 700; letter-spacing: -.035em;
+       margin-top: 22px; white-space: nowrap; }
+  p { font-size: 28px; line-height: 1.3; color: #BACDDA; margin-top: 22px; letter-spacing: -.01em; }
+  .plat { font-size: 19px; color: #93ACBC; margin-top: 30px; letter-spacing: 0; }
+  .phone { position: absolute; border-radius: 40px; background: #02080E; padding: 7px;
+           box-shadow: 0 0 0 1.5px #3A5E78, 0 30px 60px rgba(0,0,0,.55); }
+  .phone img { display: block; width: 100%; border-radius: 33px; }
+  .a { width: 222px; left: 532px; top: 116px; }
+  .b { width: 246px; left: 768px; top: 64px; }
+  .c { width: 222px; left: 1028px; top: 116px; }
+</style>
+<canvas id="w" width="2560" height="1280"></canvas>
+<div class="copy">
+  <img src="../../app/assets/brand/near_share_mark.svg" alt="">
+  <h1>Near Share</h1>
+  <p>Send files straight between nearby devices. No internet, no account.</p>
+  <p class="plat">Android, iOS, macOS, Windows, Linux</p>
+</div>
+<div class="phone a"><img src="../screenshots/phone_nearby.png"></div>
+<div class="phone b"><img src="../screenshots/phone_transfer.png"></div>
+<div class="phone c"><img src="../screenshots/phone_history.png"></div>
+<script>
+  // Two wave sources, as in the app: blue is this device, orange is the other.
+  const c = document.getElementById('w'), g = c.getContext('2d');
+  const W = c.width, H = c.height, im = g.createImageData(W, H);
+  const A = [1286, 700], B = [2278, 700], P = 58, R = 1250;
+  const bg = [7, 19, 31], blue = [79, 179, 255], warm = [255, 154, 98];
+  const ring = d => { const x = Math.abs(((d / P) % 1) - .5) * P; return Math.max(0, 1 - Math.abs(x - 0) / 3.2); };
+  const fall = d => Math.max(0, 1 - d / R) ** 1.5;
+  for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i += 4) {
+    const da = Math.hypot(x - A[0], y - A[1]), db = Math.hypot(x - B[0], y - B[1]);
+    const quiet = Math.min(1, Math.max(.10, (x - 760) / 420));
+    const a = ring(da) * fall(da) * .8 * quiet, b = ring(db) * fall(db) * .8 * quiet, m = a * b * 3;
+    for (let k = 0; k < 3; k++)
+      im.data[i + k] = bg[k] + (blue[k] - bg[k]) * a + (warm[k] - bg[k]) * b + 255 * m;
+    im.data[i + 3] = 255;
+  }
+  g.putImageData(im, 0, 0);
+</script>

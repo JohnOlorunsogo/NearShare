@@ -1,17 +1,14 @@
-# near_share
+# Near Share app
 
-A new Flutter project.
+The Flutter app for [Near Share](../README.md). See the main README for what it does and how to build it.
 
-## Getting Started
+- `lib/features/`: one folder per screen
+- `lib/core/`: the engine connection, platform code and design system
+- `rust/`: the bridge to the Rust engine
+- `test/`: widget tests
 
-This project is a starting point for a Flutter application.
+After changing the Rust API in `rust/src/api`, regenerate the bridge from the repository root:
 
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```bash
+./scripts/codegen.sh
+```
