@@ -5,7 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 
-/// Links opened from outside the app, and the app's page in system settings.
+/// Links opened from outside the app, the app's page in system settings, and
+/// the device's own name.
 class SystemShim {
   static const _channel = MethodChannel('dev.nearshare.app/system');
   final _log = Logger('SystemShim');
@@ -24,6 +25,13 @@ class SystemShim {
       if (call.method == 'onPairLink') await take();
     });
     unawaited(take());
+  }
+
+  /// The name the user knows this device by, or `null` where the platform has
+  /// no better answer than the host name.
+  Future<String?> deviceName() async {
+    final name = (await _invoke<String>('deviceName'))?.trim();
+    return name == null || name.isEmpty ? null : name;
   }
 
   Future<void> openAppSettings() => _invoke<void>('openAppSettings');

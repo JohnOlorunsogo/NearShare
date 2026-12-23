@@ -27,9 +27,22 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, broadcast, oneshot};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
+
+/// How often a nearby peer is greeted to check that both sides still see each other.
+const GREET_INTERVAL: Duration = Duration::from_secs(30);
+/// How often the peer list is checked for peers due a greeting.
+const PRESENCE_TICK: Duration = Duration::from_secs(5);
+/// Time allowed for one greeting.
+const GREET_TIMEOUT: Duration = Duration::from_secs(5);
+/// Unanswered greetings before a peer that discovery does not report is dropped.
+const MAX_MISSED_GREETINGS: u8 = 3;
+/// Waits before each greeting of a newly paired peer. Joining its hotspot can
+/// take a while, so the first ones may not get through.
+const PAIRED_GREET_DELAYS: [u64; 5] = [0, 2, 4, 8, 15];
 
 /// Configuration required to start a Near Share `Engine`.
 #[derive(Debug, Clone)]
@@ -93,6 +106,16 @@ struct SasDecision {
     trust: bool,
 }
 
+/// What is known about the reachability of a peer in the nearby list.
+struct Presence {
+    /// Last time the peer was heard from or greeted.
+    last_contact: Instant,
+    missed: u8,
+    /// Whether mDNS or a platform shim currently reports this peer, and so will
+    /// also report when it leaves.
+    announced: bool,
+}
+
 struct SharedState {
     identity: Identity,
     device_name: Mutex<String>,
@@ -104,6 +127,8 @@ struct SharedState {
     external_discovery: ExternalDiscovery,
     mdns_discovery: Option<MdnsDiscovery>,
     peers: Mutex<HashMap<DeviceId, DiscoveredPeer>>,
+    presence: Mutex<HashMap<DeviceId, Presence>>,
+    stopped: CancelToken,
     events_tx: broadcast::Sender<EngineEvent>,
     pending_sas: Mutex<HashMap<Uuid, oneshot::Sender<SasDecision>>>,
     pending_offers: Mutex<HashMap<Uuid, oneshot::Sender<bool>>>,
@@ -167,6 +192,8 @@ impl Engine {
             external_discovery,
             mdns_discovery,
             peers: Mutex::new(HashMap::new()),
+            presence: Mutex::new(HashMap::new()),
+            stopped: CancelToken::default(),
             events_tx,
             pending_sas: Mutex::new(HashMap::new()),
             pending_offers: Mutex::new(HashMap::new()),
@@ -178,6 +205,7 @@ impl Engine {
         let engine = Self { state };
         engine.spawn_discovery_loops();
         engine.spawn_accept_loop();
+        engine.spawn_presence_loop();
 
         info!(
             device_id = %engine.device_id(),
@@ -237,6 +265,11 @@ impl Engine {
             if let Err(e) = mdns.advertise(&advert).await {
                 warn!(error = %e, "could not advertise the new device name");
             }
+        }
+        // Peers that miss the announcement would keep showing the old name.
+        for peer in self.nearby_peers().await {
+            let state = self.state.clone();
+            tokio::spawn(async move { greet(&state, &peer).await });
         }
     }
 
@@ -584,11 +617,14 @@ impl Engine {
             .lock()
             .await
             .insert(peer_id.clone(), peer.clone());
+        note_contact(&self.state, &peer_id, None).await;
         let _ = self.state.events_tx.send(EngineEvent::PeerFound(peer.clone()));
         let _ = self.state.events_tx.send(EngineEvent::PeerPaired {
             peer_id,
             peer_name: payload.name,
         });
+        // Reading a code tells the other device nothing, so say hello.
+        tokio::spawn(greet_until_answered(self.state.clone(), peer.clone()));
         Ok(QrPairOutcome {
             peer,
             hotspot: payload.hotspot,
@@ -630,33 +666,9 @@ impl Engine {
         let peer_pubkey = peer_pubkey_from_connection(&conn)?;
         let peer_id = DeviceId::from_pubkey(&peer_pubkey);
 
-        let (mut ctrl_send, mut ctrl_recv) = conn
-            .open_bi()
-            .await
-            .map_err(|e| EngineError::Transport(format!("open pake bi-stream: {e}")))?;
-
-        let my_name = self.state.device_name.lock().await.clone();
-        send_control(
-            &mut ctrl_send,
-            &Control::Hello {
-                proto: PROTOCOL_VERSION,
-                device: DeviceInfo {
-                    id: self.device_id().to_string(),
-                    name: my_name,
-                    model: self.state.device_model.clone(),
-                },
-            },
-        )
-        .await?;
-
-        let peer_device = match recv_control(&mut ctrl_recv).await? {
-            Control::Hello { proto, device } if proto == PROTOCOL_VERSION => device,
-            other => {
-                return Err(EngineError::Protocol(format!(
-                    "expected Hello v{PROTOCOL_VERSION}, got {other:?}"
-                )));
-            }
-        };
+        let (mut ctrl_send, mut ctrl_recv, hello) =
+            exchange_hello(&self.state, &conn, None).await?;
+        let peer_device = hello.device;
 
         run_pake_initiator(&conn, &mut ctrl_send, &mut ctrl_recv, &normalized).await?;
 
@@ -682,6 +694,7 @@ impl Engine {
             .lock()
             .await
             .insert(peer_id.clone(), peer.clone());
+        note_contact(&self.state, &peer_id, None).await;
         let _ = self.state.events_tx.send(EngineEvent::PeerFound(peer.clone()));
         let _ = self.state.events_tx.send(EngineEvent::PeerPaired {
             peer_id,
@@ -693,6 +706,7 @@ impl Engine {
 
     /// Gracefully shut down discovery and the QUIC endpoint.
     pub async fn shutdown(&self) {
+        self.state.stopped.cancel();
         if let Some(ref mdns) = self.state.mdns_discovery {
             mdns.shutdown().await;
         }
@@ -722,17 +736,47 @@ impl Engine {
                         if let Ok(Some(alias)) = state.store.device_alias(&peer.id) {
                             peer.name = alias;
                         }
-                        state
+                        let previous = state
                             .peers
                             .lock()
                             .await
                             .insert(peer.id.clone(), peer.clone());
-                        let _ = state.events_tx.send(EngineEvent::PeerFound(peer));
+                        note_contact(&state, &peer.id, Some(true)).await;
+                        let _ = state.events_tx.send(EngineEvent::PeerFound(peer.clone()));
+
+                        // Multicast often works in one direction only, so a
+                        // peer seen here may not see this device. Tell it.
+                        if previous.is_none_or(|old| !same_addrs(&old.addrs, &peer.addrs)) {
+                            let state = state.clone();
+                            tokio::spawn(async move { greet(&state, &peer).await });
+                        }
                     }
                     PeerEvent::Lost(id) => {
-                        state.peers.lock().await.remove(&id);
-                        let _ = state.events_tx.send(EngineEvent::PeerLost(id));
+                        // Records also expire when multicast is unreliable, so
+                        // check before hiding a device that is still here.
+                        let Some(peer) = state.peers.lock().await.get(&id).cloned() else {
+                            continue;
+                        };
+                        note_contact(&state, &id, Some(false)).await;
+                        let state = state.clone();
+                        tokio::spawn(async move {
+                            if !greet(&state, &peer).await {
+                                drop_unannounced(&state, &id).await;
+                            }
+                        });
                     }
+                }
+            }
+        });
+    }
+
+    fn spawn_presence_loop(&self) {
+        let state = self.state.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = state.stopped.cancelled() => return,
+                    _ = tokio::time::sleep(PRESENCE_TICK) => check_presence(&state).await,
                 }
             }
         });
@@ -748,6 +792,220 @@ impl Engine {
                         debug!(error = %e, "inbound connection ended");
                     }
                 });
+            }
+        });
+    }
+}
+
+/// Record that a peer was just heard from or reported. `announced` changes
+/// whether discovery is vouching for it; `None` leaves that as it was.
+async fn note_contact(state: &SharedState, id: &DeviceId, announced: Option<bool>) {
+    let mut presence = state.presence.lock().await;
+    let entry = presence.entry(id.clone()).or_insert(Presence {
+        last_contact: Instant::now(),
+        missed: 0,
+        announced: false,
+    });
+    entry.last_contact = Instant::now();
+    entry.missed = 0;
+    if let Some(announced) = announced {
+        entry.announced = announced;
+    }
+}
+
+/// Remove a peer that did not answer, unless discovery reports it again.
+async fn drop_unannounced(state: &SharedState, id: &DeviceId) {
+    {
+        let mut presence = state.presence.lock().await;
+        if presence.get(id).is_some_and(|p| p.announced) {
+            return;
+        }
+        presence.remove(id);
+    }
+    if state.peers.lock().await.remove(id).is_some() {
+        let _ = state.events_tx.send(EngineEvent::PeerLost(id.clone()));
+    }
+}
+
+fn same_addrs(a: &[SocketAddr], b: &[SocketAddr]) -> bool {
+    a.len() == b.len() && a.iter().all(|addr| b.contains(addr))
+}
+
+/// Add or refresh a peer that is connected to this device right now. Its key
+/// was proven by the TLS handshake, and both sides dial from the port they
+/// listen on, so the connection's address can be used to reach it later.
+async fn note_connected_peer(
+    state: &SharedState,
+    conn: &quinn::Connection,
+    pubkey: [u8; 32],
+    device: &DeviceInfo,
+) {
+    let id = DeviceId::from_pubkey(&pubkey);
+    let remote = conn.remote_address();
+    // A dual-stack socket reports IPv4 peers as `::ffff:a.b.c.d`.
+    let addr = match remote.ip().to_canonical() {
+        ip @ std::net::IpAddr::V4(_) => SocketAddr::new(ip, remote.port()),
+        std::net::IpAddr::V6(_) => remote,
+    };
+    let name = match state.store.device_alias(&id) {
+        Ok(Some(alias)) => alias,
+        _ => device.name.clone(),
+    };
+    let trusted = matches!(state.store.get_device(&id), Ok(Some(d)) if d.trusted);
+
+    note_contact(state, &id, None).await;
+    let mut peers = state.peers.lock().await;
+    let known_addrs = peers.get(&id).map(|p| p.addrs.clone()).unwrap_or_default();
+    let addrs = if known_addrs.contains(&addr) {
+        known_addrs
+    } else {
+        // The same host on another port is an earlier run of the app.
+        let others = known_addrs.into_iter().filter(|a| a.ip() != addr.ip());
+        std::iter::once(addr).chain(others).collect()
+    };
+    let peer = DiscoveredPeer {
+        id: id.clone(),
+        pubkey,
+        name,
+        model: device.model.clone(),
+        addrs,
+        trusted,
+    };
+    if peers.get(&id) != Some(&peer) {
+        peers.insert(id, peer.clone());
+        let _ = state.events_tx.send(EngineEvent::PeerFound(peer));
+    }
+}
+
+/// What the other side said in its `Hello`.
+struct PeerHello {
+    device: DeviceInfo,
+    trusts_us: Option<bool>,
+}
+
+fn parse_hello(msg: Control) -> Result<PeerHello> {
+    match msg {
+        Control::Hello {
+            proto,
+            device,
+            trusts_peer,
+        } if proto == PROTOCOL_VERSION => Ok(PeerHello {
+            device,
+            trusts_us: trusts_peer,
+        }),
+        other => Err(EngineError::Protocol(format!(
+            "expected Hello v{PROTOCOL_VERSION}, got {other:?}"
+        ))),
+    }
+}
+
+async fn own_hello(state: &SharedState, trusts_peer: Option<bool>) -> Control {
+    Control::Hello {
+        proto: PROTOCOL_VERSION,
+        device: DeviceInfo {
+            id: state.identity.device_id().to_string(),
+            name: state.device_name.lock().await.clone(),
+            model: state.device_model.clone(),
+        },
+        trusts_peer,
+    }
+}
+
+/// Open the control stream as the dialing side and swap `Hello`s.
+async fn exchange_hello(
+    state: &SharedState,
+    conn: &quinn::Connection,
+    trusts_peer: Option<bool>,
+) -> Result<(quinn::SendStream, quinn::RecvStream, PeerHello)> {
+    let (mut send, mut recv) = conn
+        .open_bi()
+        .await
+        .map_err(|e| EngineError::Transport(format!("open control bi-stream: {e}")))?;
+    send_control(&mut send, &own_hello(state, trusts_peer).await).await?;
+    let hello = parse_hello(recv_control(&mut recv).await?)?;
+    Ok((send, recv, hello))
+}
+
+/// Connect to a peer and check that it holds the key it was discovered with.
+async fn connect_pinned(state: &SharedState, peer: &DiscoveredPeer) -> Result<quinn::Connection> {
+    let sni = format!("{}.nearshare.local", peer.id);
+    let conn = state.transport.connect_any(&peer.addrs, &sni).await?;
+    let actual = peer_pubkey_from_connection(&conn)?;
+    if actual != peer.pubkey {
+        conn.close(1u32.into(), b"key mismatch");
+        return Err(EngineError::PeerKeyMismatch {
+            expected: hex::encode(peer.pubkey),
+            actual: hex::encode(actual),
+        });
+    }
+    Ok(conn)
+}
+
+/// Say hello to a peer so it lists this device too. Returns whether it answered.
+async fn greet(state: &SharedState, peer: &DiscoveredPeer) -> bool {
+    let greeting = async {
+        let conn = connect_pinned(state, peer).await?;
+        let (_send, _recv, hello) = exchange_hello(state, &conn, None).await?;
+        note_connected_peer(state, &conn, peer.pubkey, &hello.device).await;
+        conn.close(0u32.into(), b"hello");
+        Ok::<_, EngineError>(())
+    };
+    match tokio::time::timeout(GREET_TIMEOUT, greeting).await {
+        Ok(Ok(())) => true,
+        Ok(Err(e)) => {
+            debug!(peer = %peer.id, error = %e, "greeting failed");
+            false
+        }
+        Err(_) => {
+            debug!(peer = %peer.id, "greeting timed out");
+            false
+        }
+    }
+}
+
+async fn greet_until_answered(state: Arc<SharedState>, peer: DiscoveredPeer) {
+    for delay in PAIRED_GREET_DELAYS {
+        tokio::select! {
+            _ = state.stopped.cancelled() => return,
+            _ = tokio::time::sleep(Duration::from_secs(delay)) => {}
+        }
+        if greet(&state, &peer).await {
+            return;
+        }
+    }
+}
+
+/// Greet peers not heard from lately, and drop those that stopped answering.
+async fn check_presence(state: &Arc<SharedState>) {
+    let due: Vec<DeviceId> = {
+        let mut presence = state.presence.lock().await;
+        presence
+            .iter_mut()
+            .filter(|(_, p)| p.last_contact.elapsed() >= GREET_INTERVAL)
+            .map(|(id, p)| {
+                p.last_contact = Instant::now();
+                id.clone()
+            })
+            .collect()
+    };
+    for id in due {
+        let Some(peer) = state.peers.lock().await.get(&id).cloned() else {
+            continue;
+        };
+        let state = state.clone();
+        tokio::spawn(async move {
+            if greet(&state, &peer).await {
+                return;
+            }
+            let gone = match state.presence.lock().await.get_mut(&id) {
+                Some(p) => {
+                    p.missed = p.missed.saturating_add(1);
+                    p.missed >= MAX_MISSED_GREETINGS
+                }
+                None => false,
+            };
+            if gone {
+                drop_unannounced(&state, &id).await;
             }
         });
     }
@@ -782,61 +1040,29 @@ async fn run_outbound_session(
     transfer_id: Uuid,
     cancel: CancelToken,
 ) -> Result<()> {
-    let sni = format!("{}.nearshare.local", peer.id);
-    let conn = state.transport.connect_any(&peer.addrs, &sni).await?;
+    let conn = connect_pinned(&state, &peer).await?;
+    let is_trusted = state
+        .store
+        .get_device(&peer.id)?
+        .is_some_and(|d| d.trusted && d.pubkey == peer.pubkey);
+    let (mut ctrl_send, mut ctrl_recv, hello) =
+        exchange_hello(&state, &conn, Some(is_trusted)).await?;
+    let peer_device = hello.device;
+    note_connected_peer(&state, &conn, peer.pubkey, &peer_device).await;
 
-    // Pin peer's TLS Ed25519 public key against discovered key.
-    let actual_pubkey = peer_pubkey_from_connection(&conn)?;
-    if actual_pubkey != peer.pubkey {
-        conn.close(1u32.into(), b"key mismatch");
-        return Err(EngineError::PeerKeyMismatch {
-            expected: hex::encode(peer.pubkey),
-            actual: hex::encode(actual_pubkey),
-        });
-    }
-
-    let (mut ctrl_send, mut ctrl_recv) = conn
-        .open_bi()
-        .await
-        .map_err(|e| EngineError::Transport(format!("open control bi-stream: {e}")))?;
-
-    // Mutual Hello exchange.
-    let my_name = state.device_name.lock().await.clone();
-    send_control(
-        &mut ctrl_send,
-        &Control::Hello {
-            proto: PROTOCOL_VERSION,
-            device: DeviceInfo {
-                id: state.identity.device_id().to_string(),
-                name: my_name,
-                model: state.device_model.clone(),
-            },
-        },
-    )
-    .await?;
-
-    let peer_device = match recv_control(&mut ctrl_recv).await? {
-        Control::Hello { proto, device } if proto == PROTOCOL_VERSION => device,
-        other => {
-            return Err(EngineError::Protocol(format!(
-                "expected Hello v{PROTOCOL_VERSION}, got {other:?}"
-            )));
-        }
-    };
-
-    let known = state.store.get_device(&peer.id)?;
-    let is_trusted = known.as_ref().is_some_and(|d| d.trusted && d.pubkey == actual_pubkey);
     state.store.upsert_device(&KnownDevice {
         id: peer.id.clone(),
-        pubkey: actual_pubkey,
+        pubkey: peer.pubkey,
         name: peer_device.name.clone(),
         model: peer_device.model.clone(),
         trusted: is_trusted,
         last_seen: unix_now(),
     })?;
 
-    // Commit-reveal SAS if peer is not yet trusted.
-    if !is_trusted {
+    // Commit-reveal SAS unless both sides trust each other. Trust can be one-way:
+    // scanning a code trusts the device that showed it, which cannot tell who
+    // scanned it and would refuse an offer without codes.
+    if !is_trusted || hello.trusts_us == Some(false) {
         let mut n_a = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut n_a);
         send_control(&mut ctrl_send, &Control::SasCommit { hash: commit(&n_a) }).await?;
@@ -945,29 +1171,15 @@ async fn handle_inbound_connection(
         .await
         .map_err(|e| EngineError::Transport(format!("accept control bi-stream: {e}")))?;
 
-    let peer_device = match recv_control(&mut ctrl_recv).await? {
-        Control::Hello { proto, device } if proto == PROTOCOL_VERSION => device,
-        other => {
-            return Err(EngineError::Protocol(format!(
-                "expected Hello v{PROTOCOL_VERSION}, got {other:?}"
-            )));
-        }
-    };
+    let peer_device = parse_hello(recv_control(&mut ctrl_recv).await?)?.device;
+    // List the peer before anything else can fail: it is evidently nearby, even
+    // if mDNS never showed it.
+    note_connected_peer(&state, &conn, peer_pubkey, &peer_device).await;
+    send_control(&mut ctrl_send, &own_hello(&state, Some(is_trusted)).await).await?;
 
-    let my_name = state.device_name.lock().await.clone();
-    send_control(
-        &mut ctrl_send,
-        &Control::Hello {
-            proto: PROTOCOL_VERSION,
-            device: DeviceInfo {
-                id: state.identity.device_id().to_string(),
-                name: my_name,
-                model: state.device_model.clone(),
-            },
-        },
-    )
-    .await?;
-
+    // Next control frame is `PakeInit` (PIN pairing), `SasCommit` (codes needed),
+    // or `Offer`. A greeting ends here, and is no reason to save the device.
+    let next_msg = recv_control(&mut ctrl_recv).await?;
     state.store.upsert_device(&KnownDevice {
         id: peer_id.clone(),
         pubkey: peer_pubkey,
@@ -976,9 +1188,6 @@ async fn handle_inbound_connection(
         trusted: is_trusted,
         last_seen: unix_now(),
     })?;
-
-    // Next control frame is `PakeInit` (PIN pairing), `SasCommit` (untrusted transfer), or `Offer`.
-    let next_msg = recv_control(&mut ctrl_recv).await?;
     let offer_msg = match next_msg {
         Control::PakeInit { msg: msg_a } => {
             // Check active PIN session and decrement attempts immediately (max 3 attempts).

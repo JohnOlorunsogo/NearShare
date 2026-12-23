@@ -59,8 +59,8 @@ class PairLinkDialog extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                'Pairing trusts the other device, so you won\'t be asked to '
-                'compare codes with it.',
+                'Pairing trusts the other device. You may be asked to compare '
+                'codes once, so that it can trust this one too.',
                 style: text.bodyMedium,
               ),
               if (ssid != null && joinsWifi) ...[

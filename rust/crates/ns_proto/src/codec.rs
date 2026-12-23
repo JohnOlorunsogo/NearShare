@@ -136,8 +136,13 @@ mod tests {
 
     fn arb_control() -> impl Strategy<Value = Control> {
         prop_oneof![
-            (any::<u16>(), arb_device_info())
-                .prop_map(|(proto, device)| Control::Hello { proto, device }),
+            (any::<u16>(), arb_device_info(), any::<Option<bool>>()).prop_map(
+                |(proto, device, trusts_peer)| Control::Hello {
+                    proto,
+                    device,
+                    trusts_peer,
+                }
+            ),
             any::<[u8; 32]>().prop_map(|hash| Control::SasCommit { hash }),
             any::<[u8; 32]>().prop_map(|nonce| Control::SasNonce { nonce }),
             any::<[u8; 32]>().prop_map(|nonce| Control::SasReveal { nonce }),
@@ -200,6 +205,45 @@ mod tests {
     fn rejects_empty_frame() {
         let err = decode_control_frame(&0u32.to_be_bytes()).unwrap_err();
         assert!(matches!(err, CodecError::EmptyFrame));
+    }
+
+    #[test]
+    fn hello_works_with_versions_that_do_not_mention_trust() {
+        #[derive(serde::Serialize, serde::Deserialize)]
+        #[serde(tag = "t", rename_all = "snake_case")]
+        enum OldControl {
+            Hello { proto: u16, device: DeviceInfo },
+        }
+        let device = DeviceInfo {
+            id: "id".into(),
+            name: "Redmi".into(),
+            model: "android".into(),
+        };
+
+        let mut old = Vec::new();
+        ciborium::into_writer(
+            &OldControl::Hello {
+                proto: 1,
+                device: device.clone(),
+            },
+            &mut old,
+        )
+        .unwrap();
+        let new = Control::Hello {
+            proto: 1,
+            device: device.clone(),
+            trusts_peer: None,
+        };
+        assert_eq!(decode_control_payload(&old).unwrap(), new);
+
+        let frame = encode_control(&Control::Hello {
+            proto: 1,
+            device: device.clone(),
+            trusts_peer: Some(false),
+        })
+        .unwrap();
+        let OldControl::Hello { device: read, .. } = ciborium::from_reader(&frame[4..]).unwrap();
+        assert_eq!(read, device);
     }
 
     #[test]

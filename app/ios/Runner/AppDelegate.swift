@@ -130,6 +130,8 @@ final class PairLinkInbox {
       case "takePairLink":
         result(self?.pending)
         self?.pending = nil
+      case "deviceName":
+        result(UIDevice.current.name)
       case "openAppSettings":
         if let url = URL(string: UIApplication.openSettingsURLString) {
           UIApplication.shared.open(url)

@@ -17,6 +17,20 @@ class NetworkShim {
   final _log = Logger('NetworkShim');
   Map<String, Object>? _announcement;
 
+  /// Lets multicast packets in. Call before the engine starts: replies to its
+  /// first discovery queries are otherwise dropped, and later queries are
+  /// spaced ever further apart.
+  Future<void> prepare() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('acquireMulticastLock');
+    } on MissingPluginException {
+      _log.fine('MulticastLock handler not registered');
+    } on PlatformException catch (e) {
+      _log.warning('Failed to acquire MulticastLock: ${e.message}');
+    }
+  }
+
   Future<void> start({
     required String deviceId,
     required String pubkeyHex,
@@ -26,15 +40,7 @@ class NetworkShim {
   }) async {
     _channel.setMethodCallHandler(_handleNativeCall);
 
-    if (Platform.isAndroid) {
-      try {
-        await _channel.invokeMethod<void>('acquireMulticastLock');
-      } on MissingPluginException {
-        _log.fine('MulticastLock handler not registered');
-      } on PlatformException catch (e) {
-        _log.warning('Failed to acquire MulticastLock: ${e.message}');
-      }
-    } else if (Platform.isIOS || Platform.isMacOS) {
+    if (Platform.isIOS || Platform.isMacOS) {
       await _announce({
         'id': deviceId,
         'fp': pubkeyHex,

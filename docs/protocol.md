@@ -5,7 +5,7 @@
 - **Encryption & Authentication:** Mutual TLS 1.3 (`rustls`) with self-signed Ed25519 X.509 certificates generated from each device's persistent 32-byte Ed25519 seed.
 - **Peer Authorization:**
   - `DeviceId` = base32(first 16 bytes of `BLAKE3(ed25519_pubkey)`).
-  - If the peer's Ed25519 public key matches a locally trusted device, transfer proceeds without SAS.
+  - If both sides trust each other's Ed25519 public key, transfer proceeds without SAS. If either side's `hello` says it does not trust the other, SAS runs.
   - Otherwise, if it matches the discovery fingerprint (or is newly discovered), both peers execute the commit-reveal 6-digit SAS verification before accepting files.
   - Any key mismatch against a known/advertised fingerprint aborts immediately.
 
@@ -14,7 +14,7 @@ Messages are CBOR-encoded (`ciborium`) and length-prefixed:
 `[u32 big-endian length (max 1 MiB)] || [CBOR payload]`
 
 Message types:
-- `hello` — `{ proto: 1, device: DeviceInfo }`
+- `hello` — `{ proto: 1, device: DeviceInfo, trusts_peer?: bool }`. `trusts_peer` says whether the speaker already trusts the other side.
 - `sas_commit` — `{ hash: [u8; 32] }` (`BLAKE3(nA)` from initiator)
 - `sas_nonce` — `{ nonce: [u8; 32] }` (`nB` from responder)
 - `sas_reveal` — `{ nonce: [u8; 32] }` (`nA` from initiator)
@@ -50,3 +50,9 @@ One unidirectional QUIC stream per file:
   - `name`: user-facing device name
   - `model`: device model / OS
   - `v`: `1`
+
+### Mutual discovery
+Multicast may get through in one direction only, so discovery does not rely on it alone:
+- A device that discovers a peer (mDNS, QR, BLE, NFC) or changes its own name connects to the peer, swaps `hello`, and closes. This is a greeting.
+- On any valid `hello`, the receiver lists the sender as nearby, untrusted unless already trusted, using the TLS-proven key and the connection's source address.
+- Peers not heard from for 30 seconds are greeted again. A peer that mDNS does not report is dropped after 3 unanswered greetings. When mDNS reports a peer lost, it is dropped only if it does not answer a greeting.

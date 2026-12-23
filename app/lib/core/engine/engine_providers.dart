@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../platform/network_shim.dart';
 import '../platform/proximity_shim.dart';
 import '../platform/share_intent_shim.dart';
+import '../platform/system_shim.dart';
 import '../security/identity_seed_store.dart';
 import 'engine_models.dart';
 import 'engine_repository.dart';
@@ -71,11 +72,10 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
   @override
   Future<AppSettings> build() async {
     final prefs = await SharedPreferences.getInstance();
-    final defaultName = _defaultDeviceName();
     final downloads = await _defaultDownloadDir();
     final storedTheme = prefs.getString(_themeModeKey);
     return AppSettings(
-      deviceName: prefs.getString(_nameKey) ?? defaultName,
+      deviceName: prefs.getString(_nameKey) ?? await _defaultDeviceName(),
       autoAcceptTrusted: prefs.getBool(_autoAcceptKey) ?? false,
       downloadDir: downloads,
       themeMode: _parseThemeMode(storedTheme),
@@ -140,10 +140,13 @@ class AppSettingsNotifier extends AsyncNotifier<AppSettings> {
     };
   }
 
-  String _defaultDeviceName() {
+  Future<String> _defaultDeviceName() async {
+    // The host name is "localhost" on every Android phone.
+    final name = await ref.read(systemShimProvider).deviceName();
+    if (name != null) return name;
     try {
-      final host = Platform.localHostname;
-      if (host.isNotEmpty) return host.split('.').first;
+      final host = Platform.localHostname.split('.').first;
+      if (host.isNotEmpty && host != 'localhost') return host;
     } catch (_) {}
     return 'Near Share Device';
   }
@@ -179,6 +182,9 @@ final engineBootstrapProvider = FutureProvider<EngineStartInfo>((ref) async {
   final seed = await IdentitySeedStore().loadOrCreateSeed();
   final supportDir = await getApplicationSupportDirectory();
 
+  final shim = ref.read(networkShimProvider);
+  await shim.prepare();
+
   final info = await repo.start(
     seed: seed,
     deviceName: settings.deviceName,
@@ -193,7 +199,6 @@ final engineBootstrapProvider = FutureProvider<EngineStartInfo>((ref) async {
   // Thermal readings arrive whether or not a Bluetooth scan was ever started.
   ref.read(proximityShimProvider).attachHandlers();
 
-  final shim = ref.read(networkShimProvider);
   await shim.start(
     deviceId: info.deviceId,
     pubkeyHex: info.pubkeyHex,

@@ -58,9 +58,15 @@ pub enum CancelReason {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Control {
+    /// First message in both directions. A connection that ends right after it
+    /// only told the other side that this device is here.
     Hello {
         proto: u16,
         device: DeviceInfo,
+        /// Whether the speaker trusts the device it is talking to. `None` from
+        /// versions that did not say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trusts_peer: Option<bool>,
     },
     SasCommit {
         #[serde(with = "serde_bytes")]

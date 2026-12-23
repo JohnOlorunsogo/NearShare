@@ -150,6 +150,8 @@ class MainActivity : FlutterActivity() {
                         result.success(link)
                     }
 
+                    "deviceName" -> result.success(deviceName())
+
                     "openAppSettings" -> {
                         startActivity(
                             Intent(
@@ -184,6 +186,18 @@ class MainActivity : FlutterActivity() {
         val fds = extractSharedFds(intent)
         if (fds.isNotEmpty()) {
             shareChannel?.invokeMethod("onSharedFds", fds)
+        }
+    }
+
+    /** The name set in system settings, or else the maker and model. */
+    private fun deviceName(): String {
+        val chosen = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
+        if (!chosen.isNullOrBlank()) return chosen.trim()
+        val maker = Build.MANUFACTURER.replaceFirstChar { it.uppercase() }
+        return if (Build.MODEL.startsWith(maker, ignoreCase = true)) {
+            Build.MODEL
+        } else {
+            "$maker ${Build.MODEL}"
         }
     }
 
