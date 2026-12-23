@@ -59,10 +59,12 @@ impl CancelToken {
     }
 
     pub async fn cancelled(&self) {
+        // Register before checking, so a cancel() in between is not missed.
+        let notified = self.notify.notified();
         if self.is_cancelled() {
             return;
         }
-        self.notify.notified().await;
+        notified.await;
     }
 }
 
@@ -809,6 +811,9 @@ where
 
                 // Wait for the uni-stream for this file to finish writing and hashing.
                 loop {
+                    // Register before checking, so a stream finishing in between
+                    // does not leave this loop waiting forever.
+                    let notified = state.done_notify.notified();
                     if state.computed_hash.lock().await.is_some()
                         || state.error.lock().await.is_some()
                     {
@@ -816,7 +821,7 @@ where
                     }
                     tokio::select! {
                         _ = cancel.cancelled() => break,
-                        _ = state.done_notify.notified() => {}
+                        _ = notified => {}
                     }
                 }
 

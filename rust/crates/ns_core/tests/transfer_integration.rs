@@ -392,3 +392,75 @@ async fn offer_rejection_reports_rejected_status() {
     a.shutdown().await;
     b.shutdown().await;
 }
+
+async fn spawn_named(seed: [u8; 32], name: &str) -> (TempDir, Engine) {
+    let dir = TempDir::new().unwrap();
+    let engine = Engine::start(EngineConfig {
+        seed,
+        device_name: name.into(),
+        device_model: "TestOS".into(),
+        data_dir: dir.path().join("data"),
+        download_dir: dir.path().join("downloads"),
+        enable_mdns: false,
+        auto_accept_trusted: false,
+        bind_port: 0,
+    })
+    .await
+    .unwrap();
+    (dir, engine)
+}
+
+#[tokio::test]
+async fn cancelled_sender_withdraws_the_receivers_prompt() {
+    let (dir_a, a) = spawn_named([71u8; 32], "Alice").await;
+    let (_dir_b, b) = spawn_named([72u8; 32], "Bob").await;
+    let mut rx_a = a.subscribe();
+    let mut rx_b = b.subscribe();
+    let pin = b.start_pin_pairing(300).await;
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], b.local_port()));
+    a.pair_with_pin(addr, &pin.pin, true).await.unwrap();
+
+    let file = dir_a.path().join("note.txt");
+    std::fs::write(&file, b"hello").unwrap();
+    let tid = a.send(b.device_id().clone(), vec![file]).await.unwrap();
+    loop {
+        if let EngineEvent::IncomingOffer { transfer_id, .. } = next_event(&mut rx_b).await {
+            assert_eq!(transfer_id, tid);
+            break;
+        }
+    }
+    a.cancel(tid).await.unwrap();
+
+    for rx in [&mut rx_a, &mut rx_b] {
+        loop {
+            if let EngineEvent::TransferFinished { transfer_id, status, .. } = next_event(rx).await
+            {
+                assert_eq!(transfer_id, tid);
+                assert_eq!(status, TransferStatus::Cancelled);
+                break;
+            }
+        }
+    }
+    assert!(b.respond_offer(tid, true).await.is_err());
+    a.shutdown().await;
+    b.shutdown().await;
+}
+
+#[tokio::test]
+async fn renamed_device_keeps_its_name_after_reconnecting() {
+    let (_dir_a, a) = spawn_named([73u8; 32], "Alice").await;
+    let (_dir_b, b) = spawn_named([74u8; 32], "Bob").await;
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], b.local_port()));
+    for round in 0..2 {
+        let pin = b.start_pin_pairing(300).await;
+        a.pair_with_pin(addr, &pin.pin, true).await.unwrap();
+        if round == 0 {
+            a.rename_device(b.device_id(), "Kitchen tablet".into())
+                .await
+                .unwrap();
+        }
+    }
+    assert_eq!(a.devices().unwrap()[0].name, "Kitchen tablet");
+    a.shutdown().await;
+    b.shutdown().await;
+}

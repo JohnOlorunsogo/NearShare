@@ -1,8 +1,12 @@
 use crate::discovery::DiscoveredPeer;
 use crate::error::{EngineError, Result};
+use crate::identity::DeviceId;
 use crate::tls::export_sas_keying_material;
 use crate::transport::{recv_control, send_control};
-use ns_proto::{Control, HotspotCredentials, QrMatrix, format_pin, pake_confirm_mac};
+use ns_proto::{
+    Control, HotspotCredentials, PairingPayload, QrMatrix, decode_pairing_uri, format_pin,
+    pake_confirm_mac,
+};
 use rand::Rng;
 use spake2::{Ed25519Group, Identity as SpakeIdentity, Password, Spake2};
 use std::net::{IpAddr, SocketAddr};
@@ -29,6 +33,42 @@ pub struct PairingQrInfo {
 pub struct QrPairOutcome {
     pub peer: DiscoveredPeer,
     pub hotspot: Option<HotspotCredentials>,
+}
+
+/// What a pairing link claims, read without pairing or saving anything.
+///
+/// The name and model are chosen by whoever made the link. Only `id` is bound
+/// to the key that pairing would pin.
+#[derive(Debug, Clone)]
+pub struct PairingPreview {
+    pub id: DeviceId,
+    pub name: String,
+    pub model: String,
+    /// Network the link asks this device to join, if any.
+    pub hotspot_ssid: Option<String>,
+}
+
+/// Read a pairing link so the user can be asked before anything happens.
+pub fn preview_pairing_uri(uri: &str, now_epoch_sec: i64) -> Result<PairingPreview> {
+    let payload = decode_pairing_uri(uri, now_epoch_sec)
+        .map_err(|e| EngineError::Pairing(e.to_string()))?;
+    Ok(PairingPreview {
+        id: verified_device_id(&payload)?,
+        name: payload.name,
+        model: payload.model,
+        hotspot_ssid: payload.hotspot.map(|h| h.ssid),
+    })
+}
+
+/// The payload's device ID, once it is known to belong to its public key.
+pub(crate) fn verified_device_id(payload: &PairingPayload) -> Result<DeviceId> {
+    let id = DeviceId::from_pubkey(&payload.pubkey);
+    if id.as_str() != payload.device_id {
+        return Err(EngineError::Pairing(
+            "pairing payload device_id does not match public key".into(),
+        ));
+    }
+    Ok(id)
 }
 
 /// Active 6-digit PIN pairing session shown on the responder device.

@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 /// Direction of a file transfer relative to the local device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -167,6 +167,11 @@ impl Store {
                     FOREIGN KEY (transfer_id) REFERENCES transfers(id) ON DELETE CASCADE
                 );
 
+                CREATE TABLE IF NOT EXISTS device_aliases (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_transfers_created_at ON transfers(created_at DESC);
                 ",
             )?;
@@ -204,7 +209,8 @@ impl Store {
         let conn = self.conn.lock().expect("store lock poisoned");
         let row = conn
             .query_row(
-                "SELECT id, pubkey, name, model, trusted, last_seen FROM devices WHERE id = ?1",
+                "SELECT d.id, d.pubkey, COALESCE(a.name, d.name), d.model, d.trusted, d.last_seen
+                 FROM devices d LEFT JOIN device_aliases a ON a.id = d.id WHERE d.id = ?1",
                 params![id.as_str()],
                 |r| {
                     let id_str: String = r.get(0)?;
@@ -236,11 +242,43 @@ impl Store {
         Ok(())
     }
 
+    /// Store a user-chosen name. Kept apart from `devices.name`, which is
+    /// overwritten with the peer's own name on every connection.
     pub fn rename_device(&self, id: &DeviceId, name: &str) -> Result<()> {
         let conn = self.conn.lock().expect("store lock poisoned");
         conn.execute(
-            "UPDATE devices SET name = ?1 WHERE id = ?2",
-            params![name, id.as_str()],
+            "INSERT INTO device_aliases (id, name) VALUES (?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name",
+            params![id.as_str(), name],
+        )?;
+        Ok(())
+    }
+
+    /// The user-chosen name for a device, if one was set.
+    pub fn device_alias(&self, id: &DeviceId) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("store lock poisoned");
+        Ok(conn
+            .query_row(
+                "SELECT name FROM device_aliases WHERE id = ?1",
+                params![id.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Mark transfers left unfinished by a previous process as failed. Resume
+    /// uses the partial files, not this status, so it still works afterwards.
+    pub fn fail_unfinished_transfers(&self, now: i64) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock poisoned");
+        conn.execute(
+            "UPDATE transfers SET status = ?1, finished_at = ?2
+             WHERE status IN (?3, ?4)",
+            params![
+                TransferStatus::Failed.as_str(),
+                now,
+                TransferStatus::Pending.as_str(),
+                TransferStatus::InProgress.as_str(),
+            ],
         )?;
         Ok(())
     }
@@ -248,8 +286,9 @@ impl Store {
     pub fn list_devices(&self) -> Result<Vec<KnownDevice>> {
         let conn = self.conn.lock().expect("store lock poisoned");
         let mut stmt = conn.prepare(
-            "SELECT id, pubkey, name, model, trusted, last_seen
-             FROM devices ORDER BY trusted DESC, last_seen DESC",
+            "SELECT d.id, d.pubkey, COALESCE(a.name, d.name), d.model, d.trusted, d.last_seen
+             FROM devices d LEFT JOIN device_aliases a ON a.id = d.id
+             ORDER BY d.trusted DESC, d.last_seen DESC",
         )?;
         let rows = stmt.query_map([], |r| {
             let id_str: String = r.get(0)?;
