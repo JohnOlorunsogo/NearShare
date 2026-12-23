@@ -12,6 +12,7 @@ import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.annotation.RequiresApi
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.net.Inet4Address
@@ -120,6 +121,7 @@ class DirectLinkController(private val context: Context) : MethodChannel.MethodC
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.O)
     @Suppress("DEPRECATION")
     private fun extractCredentials(
         reservation: WifiManager.LocalOnlyHotspotReservation,
@@ -137,6 +139,7 @@ class DirectLinkController(private val context: Context) : MethodChannel.MethodC
     }
 
     private fun stopLocalHotspot() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         try {
             hotspotReservation?.close()
         } catch (_: Exception) {

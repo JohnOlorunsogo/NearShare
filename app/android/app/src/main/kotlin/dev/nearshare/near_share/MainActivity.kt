@@ -1,6 +1,7 @@
 package dev.nearshare.near_share
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -235,7 +236,11 @@ class MainActivity : FlutterActivity() {
 
     /** The name set in system settings, or else the maker and model. */
     private fun deviceName(): String {
-        val chosen = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
+        val chosen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+            Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
+        } else {
+            null
+        }
         if (!chosen.isNullOrBlank()) return chosen.trim()
         val maker = Build.MANUFACTURER.replaceFirstChar { it.uppercase() }
         return if (Build.MODEL.startsWith(maker, ignoreCase = true)) {
@@ -254,6 +259,8 @@ class MainActivity : FlutterActivity() {
         return true
     }
 
+    // detachFd hands each file to the engine, which closes it.
+    @SuppressLint("Recycle")
     private fun extractSharedFds(intent: Intent): List<Map<String, Any>> {
         val uris = mutableListOf<Uri>()
         when (intent.action) {
