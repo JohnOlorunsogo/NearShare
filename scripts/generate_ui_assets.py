@@ -1,702 +1,416 @@
 #!/usr/bin/env python3
-"""Deterministic enterprise vector, illustration, and Lottie asset generator for Near Share.
+"""Generates every Near Share brand mark, icon, illustration and animation.
 
-All brand logos and spot illustrations are authored on solid plain white (#FFFFFF)
-backgrounds for crisp cross-platform rendering and launcher icon generation.
+The visual idea: two nearby devices are two wave sources. This device is always
+"ion" (cool), other devices are always "ember" (warm), and a transfer is where
+their waves meet.
+
+Icons and illustrations are drawn with the palette keys below. The app swaps
+those keys for the active theme's colours (see `ThemedSvg`), so one file works
+in both light and dark mode.
+
+Usage: python3 scripts/generate_ui_assets.py [--png]
+  --png  also rasterise PNGs. Needs Google Chrome; set CHROME to override.
 """
 
 import json
+import math
+import os
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
-from typing import Any, Dict, List
-
 
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "app" / "assets"
-BRAND_DIR = ASSETS / "brand"
-ICONS_DIR = ASSETS / "icons"
-ILLUST_DIR = ASSETS / "illustrations"
-ANIM_DIR = ASSETS / "animations"
+ANDROID_RES = ROOT / "app" / "android" / "app" / "src" / "main" / "res"
+IOS_LAUNCH = ROOT / "app/ios/Runner/Assets.xcassets/LaunchImage.imageset"
+
+# Palette keys. Keep in sync with `_ThemeColorMapper` in app_icons.dart.
+ION, EMBER, INK = "#4FB3FF", "#FF9A62", "#DCE9F2"
+SHELL, TRUST = "#16293A", "#6FE3A5"
+FIELD = "#07131F"
+
+CHROME = os.environ.get(
+    "CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+)
 
 
-def write_text(path: Path, content: str) -> None:
+def svg(w, h, body, defs=""):
+    d = f"<defs>{defs}</defs>" if defs else ""
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" '
+        f'width="{w}" height="{h}">{d}{body}</svg>\n'
+    )
+
+
+def write(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content.strip() + "\n", encoding="utf-8")
+    path.write_text(content, encoding="utf-8")
 
 
-def generate_brand_svgs() -> None:
-    logo_svg = """
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <defs>
-    <linearGradient id="indigoArc" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#6366F1"/>
-      <stop offset="55%" stop-color="#4F46E5"/>
-      <stop offset="100%" stop-color="#312E81"/>
-    </linearGradient>
-    <linearGradient id="cyanEmeraldArc" x1="100%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#06B6D4"/>
-      <stop offset="55%" stop-color="#0891B2"/>
-      <stop offset="100%" stop-color="#10B981"/>
-    </linearGradient>
-    <linearGradient id="prismBeam" x1="0%" y1="100%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#4F46E5"/>
-      <stop offset="50%" stop-color="#06B6D4"/>
-      <stop offset="100%" stop-color="#10B981"/>
-    </linearGradient>
-  </defs>
-  <rect width="1024" height="1024" fill="#FFFFFF"/>
-  <circle cx="512" cy="512" r="416" fill="none" stroke="#EEF2FF" stroke-width="6"/>
-  <circle cx="512" cy="512" r="328" fill="none" stroke="#E0E7FF" stroke-width="4" stroke-dasharray="20 20"/>
-  <circle cx="512" cy="512" r="236" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="3"/>
-  <path d="M 272 572 A 252 252 0 0 1 572 272" fill="none" stroke="url(#indigoArc)" stroke-width="68" stroke-linecap="round"/>
-  <circle cx="272" cy="572" r="48" fill="#4F46E5"/>
-  <circle cx="272" cy="572" r="20" fill="#FFFFFF"/>
-  <path d="M 752 452 A 252 252 0 0 1 452 752" fill="none" stroke="url(#cyanEmeraldArc)" stroke-width="68" stroke-linecap="round"/>
-  <circle cx="752" cy="452" r="48" fill="#0891B2"/>
-  <circle cx="752" cy="452" r="20" fill="#FFFFFF"/>
-  <path d="M 406 618 L 618 406" stroke="url(#prismBeam)" stroke-width="44" stroke-linecap="round"/>
-  <polygon points="674,350 578,370 654,446" fill="#10B981"/>
-  <polygon points="350,674 446,654 370,578" fill="#4F46E5"/>
-  <g transform="translate(512 512) rotate(45)">
-    <rect x="-56" y="-56" width="112" height="112" rx="28" fill="#0F172A"/>
-    <rect x="-30" y="-30" width="60" height="60" rx="16" fill="url(#prismBeam)"/>
-    <circle cx="0" cy="0" r="12" fill="#FFFFFF"/>
-  </g>
-</svg>
-"""
-    write_text(BRAND_DIR / "near_share_logo.svg", logo_svg)
-
-
-def _icon_plate(inner: str, ring_color: str = "#E2E8F0") -> str:
-    return f"""
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect x="0" y="0" width="64" height="64" rx="16" fill="#FFFFFF"/>
-  <rect x="1" y="1" width="62" height="62" rx="15" fill="none" stroke="{ring_color}" stroke-width="1.5"/>
-  {inner}
-</svg>
-"""
-
-
-def generate_duotone_icons() -> None:
-    icons: Dict[str, str] = {
-        "device_mac.svg": _icon_plate(
-            """
-  <rect x="14" y="17" width="36" height="24" rx="4" fill="#EEF2FF" stroke="#4F46E5" stroke-width="2.4"/>
-  <path d="M 9 43 L 55 43 L 52 47 L 12 47 Z" fill="#4F46E5"/>
-  <circle cx="32" cy="29" r="3" fill="#06B6D4"/>
-""",
-            "#E0E7FF",
-        ),
-        "device_iphone.svg": _icon_plate(
-            """
-  <rect x="20" y="11" width="24" height="42" rx="6" fill="#EEF2FF" stroke="#4F46E5" stroke-width="2.4"/>
-  <line x1="28" y1="16" x2="36" y2="16" stroke="#4F46E5" stroke-width="2.2" stroke-linecap="round"/>
-  <circle cx="32" cy="46" r="2.2" fill="#0891B2"/>
-""",
-            "#E0E7FF",
-        ),
-        "device_ipad.svg": _icon_plate(
-            """
-  <rect x="15" y="11" width="34" height="42" rx="6" fill="#ECFEFF" stroke="#0891B2" stroke-width="2.4"/>
-  <circle cx="32" cy="47" r="2" fill="#4F46E5"/>
-  <rect x="21" y="17" width="22" height="25" rx="2" fill="#FFFFFF" opacity="0.7"/>
-""",
-            "#CFFAFE",
-        ),
-        "device_android.svg": _icon_plate(
-            """
-  <rect x="19" y="12" width="26" height="40" rx="6" fill="#ECFDF5" stroke="#059669" stroke-width="2.4"/>
-  <circle cx="28" cy="23" r="2" fill="#059669"/>
-  <circle cx="36" cy="23" r="2" fill="#059669"/>
-  <path d="M 25 32 A 7 7 0 0 0 39 32" fill="none" stroke="#10B981" stroke-width="2.2" stroke-linecap="round"/>
-""",
-            "#D1FAE5",
-        ),
-        "device_windows.svg": _icon_plate(
-            """
-  <rect x="12" y="15" width="40" height="26" rx="4" fill="#EFF6FF" stroke="#2563EB" stroke-width="2.4"/>
-  <line x1="32" y1="41" x2="32" y2="48" stroke="#2563EB" stroke-width="2.6"/>
-  <line x1="23" y1="48" x2="41" y2="48" stroke="#2563EB" stroke-width="2.6" stroke-linecap="round"/>
-  <rect x="25" y="22" width="6" height="5" fill="#2563EB"/>
-  <rect x="33" y="22" width="6" height="5" fill="#06B6D4"/>
-  <rect x="25" y="29" width="6" height="5" fill="#06B6D4"/>
-  <rect x="33" y="29" width="6" height="5" fill="#2563EB"/>
-""",
-            "#DBEAFE",
-        ),
-        "device_linux.svg": _icon_plate(
-            """
-  <rect x="13" y="15" width="38" height="34" rx="6" fill="#F8FAFC" stroke="#0F172A" stroke-width="2.4"/>
-  <polyline points="21,27 27,32 21,37" fill="none" stroke="#4F46E5" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-  <line x1="31" y1="37" x2="41" y2="37" stroke="#10B981" stroke-width="2.6" stroke-linecap="round"/>
-""",
-            "#CBD5E1",
-        ),
-        "device_generic.svg": _icon_plate(
-            """
-  <rect x="13" y="16" width="28" height="22" rx="4" fill="#EEF2FF" stroke="#4F46E5" stroke-width="2.2"/>
-  <rect x="33" y="24" width="18" height="25" rx="4" fill="#ECFEFF" stroke="#0891B2" stroke-width="2.2"/>
-  <circle cx="42" cy="44" r="1.8" fill="#0891B2"/>
-""",
-            "#E0E7FF",
-        ),
-        "file_image.svg": _icon_plate(
-            """
-  <rect x="14" y="14" width="36" height="36" rx="7" fill="#EEF2FF" stroke="#4F46E5" stroke-width="2.2"/>
-  <circle cx="24" cy="24" r="4" fill="#06B6D4"/>
-  <path d="M 16 44 L 28 31 L 36 39 L 42 33 L 48 44 Z" fill="#4F46E5"/>
-""",
-            "#E0E7FF",
-        ),
-        "file_video.svg": _icon_plate(
-            """
-  <rect x="13" y="16" width="38" height="32" rx="7" fill="#FFF1F2" stroke="#E11D48" stroke-width="2.2"/>
-  <polygon points="28,24 28,40 41,32" fill="#E11D48"/>
-""",
-            "#FFE4E6",
-        ),
-        "file_audio.svg": _icon_plate(
-            """
-  <rect x="14" y="14" width="36" height="36" rx="8" fill="#ECFEFF" stroke="#0891B2" stroke-width="2.2"/>
-  <line x1="22" y1="28" x2="22" y2="36" stroke="#0891B2" stroke-width="3" stroke-linecap="round"/>
-  <line x1="29" y1="21" x2="29" y2="43" stroke="#4F46E5" stroke-width="3" stroke-linecap="round"/>
-  <line x1="36" y1="25" x2="36" y2="39" stroke="#0891B2" stroke-width="3" stroke-linecap="round"/>
-  <line x1="43" y1="29" x2="43" y2="35" stroke="#10B981" stroke-width="3" stroke-linecap="round"/>
-""",
-            "#CFFAFE",
-        ),
-        "file_pdf.svg": _icon_plate(
-            """
-  <path d="M 18 12 L 38 12 L 46 20 L 46 52 L 18 52 Z" fill="#FFF1F2" stroke="#E11D48" stroke-width="2.2" stroke-linejoin="round"/>
-  <polyline points="38,12 38,20 46,20" fill="none" stroke="#E11D48" stroke-width="2.2" stroke-linejoin="round"/>
-  <line x1="24" y1="30" x2="40" y2="30" stroke="#E11D48" stroke-width="2.4" stroke-linecap="round"/>
-  <line x1="24" y1="38" x2="36" y2="38" stroke="#FB7185" stroke-width="2.4" stroke-linecap="round"/>
-""",
-            "#FFE4E6",
-        ),
-        "file_archive.svg": _icon_plate(
-            """
-  <rect x="15" y="16" width="34" height="34" rx="6" fill="#FFFBEB" stroke="#D97706" stroke-width="2.2"/>
-  <line x1="32" y1="16" x2="32" y2="38" stroke="#D97706" stroke-width="3" stroke-dasharray="3 3"/>
-  <rect x="28" y="37" width="8" height="7" rx="2" fill="#D97706"/>
-""",
-            "#FEF3C7",
-        ),
-        "file_code.svg": _icon_plate(
-            """
-  <rect x="14" y="14" width="36" height="36" rx="7" fill="#ECFDF5" stroke="#059669" stroke-width="2.2"/>
-  <polyline points="26,26 20,32 26,38" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <polyline points="38,26 44,32 38,38" fill="none" stroke="#059669" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <line x1="34" y1="23" x2="30" y2="41" stroke="#10B981" stroke-width="2.2" stroke-linecap="round"/>
-""",
-            "#D1FAE5",
-        ),
-        "file_folder.svg": _icon_plate(
-            """
-  <path d="M 13 20 L 26 20 L 30 24 L 51 24 L 51 47 L 13 47 Z" fill="#EEF2FF" stroke="#4F46E5" stroke-width="2.4" stroke-linejoin="round"/>
-  <line x1="19" y1="32" x2="45" y2="32" stroke="#818CF8" stroke-width="2" stroke-linecap="round"/>
-""",
-            "#E0E7FF",
-        ),
-        "file_doc.svg": _icon_plate(
-            """
-  <path d="M 18 12 L 38 12 L 46 20 L 46 52 L 18 52 Z" fill="#F8FAFC" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
-  <polyline points="38,12 38,20 46,20" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
-  <line x1="24" y1="29" x2="40" y2="29" stroke="#4F46E5" stroke-width="2.4" stroke-linecap="round"/>
-  <line x1="24" y1="36" x2="40" y2="36" stroke="#94A3B8" stroke-width="2.2" stroke-linecap="round"/>
-  <line x1="24" y1="43" x2="33" y2="43" stroke="#94A3B8" stroke-width="2.2" stroke-linecap="round"/>
-""",
-            "#E2E8F0",
-        ),
-        "shield_blake3.svg": _icon_plate(
-            """
-  <path d="M 32 11 L 49 18 L 49 32 C 49 43 41 50 32 54 C 23 50 15 43 15 32 L 15 18 Z" fill="#ECFDF5" stroke="#059669" stroke-width="2.4" stroke-linejoin="round"/>
-  <polyline points="24,32 30,38 41,26" fill="none" stroke="#059669" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-""",
-            "#D1FAE5",
-        ),
-        "bolt_quic.svg": _icon_plate(
-            """
-  <circle cx="32" cy="32" r="20" fill="#ECFEFF" stroke="#0891B2" stroke-width="2.2"/>
-  <polygon points="35,15 21,34 31,34 29,49 43,30 33,30" fill="#0891B2"/>
-""",
-            "#CFFAFE",
-        ),
-        "mesh_direct.svg": _icon_plate(
-            """
-  <line x1="20" y1="32" x2="44" y2="20" stroke="#4F46E5" stroke-width="2.4"/>
-  <line x1="20" y1="32" x2="44" y2="44" stroke="#0891B2" stroke-width="2.4"/>
-  <line x1="44" y1="20" x2="44" y2="44" stroke="#10B981" stroke-width="2.4" stroke-dasharray="3 3"/>
-  <circle cx="18" cy="32" r="6" fill="#4F46E5"/>
-  <circle cx="44" cy="20" r="6" fill="#0891B2"/>
-  <circle cx="44" cy="44" r="6" fill="#10B981"/>
-""",
-            "#E0E7FF",
-        ),
-    }
-
-    for filename, svg in icons.items():
-        write_text(ICONS_DIR / filename, svg)
-
-
-def generate_illustrations() -> None:
-    radar_svg = """
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" width="360" height="220">
-  <defs>
-    <linearGradient id="beamGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#4F46E5" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#06B6D4" stop-opacity="0.02"/>
-    </linearGradient>
-  </defs>
-  <rect width="360" height="220" fill="#FFFFFF"/>
-  <circle cx="180" cy="110" r="88" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
-  <circle cx="180" cy="110" r="62" fill="none" stroke="#C7D2FE" stroke-width="1.5" stroke-dasharray="6 6"/>
-  <circle cx="180" cy="110" r="36" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1.5"/>
-  <path d="M 180 110 L 254 58 A 90 90 0 0 1 268 124 Z" fill="url(#beamGrad)"/>
-  <line x1="180" y1="110" x2="254" y2="58" stroke="#4F46E5" stroke-width="2.5" stroke-linecap="round"/>
-  <circle cx="180" cy="110" r="16" fill="#4F46E5"/>
-  <circle cx="180" cy="110" r="6" fill="#FFFFFF"/>
-  <circle cx="244" cy="66" r="11" fill="#06B6D4"/>
-  <circle cx="244" cy="66" r="4" fill="#FFFFFF"/>
-  <circle cx="116" cy="76" r="9" fill="#10B981"/>
-  <circle cx="116" cy="76" r="3.5" fill="#FFFFFF"/>
-  <circle cx="226" cy="158" r="8" fill="#818CF8"/>
-</svg>
-"""
-    transfer_svg = """
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" width="360" height="220">
-  <defs>
-    <linearGradient id="streamLine" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#4F46E5"/>
-      <stop offset="50%" stop-color="#06B6D4"/>
-      <stop offset="100%" stop-color="#10B981"/>
-    </linearGradient>
-  </defs>
-  <rect width="360" height="220" fill="#FFFFFF"/>
-  <rect x="34" y="64" width="76" height="92" rx="18" fill="#EEF2FF" stroke="#4F46E5" stroke-width="2.2"/>
-  <rect x="52" y="88" width="40" height="8" rx="4" fill="#4F46E5"/>
-  <rect x="52" y="104" width="28" height="8" rx="4" fill="#818CF8"/>
-  <rect x="250" y="64" width="76" height="92" rx="18" fill="#ECFDF5" stroke="#059669" stroke-width="2.2"/>
-  <polyline points="274,110 285,121 304,99" fill="none" stroke="#059669" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M 118 110 C 154 78, 206 142, 242 110" fill="none" stroke="url(#streamLine)" stroke-width="5" stroke-linecap="round"/>
-  <path d="M 118 126 C 154 94, 206 158, 242 126" fill="none" stroke="#E0E7FF" stroke-width="2.5" stroke-dasharray="6 6"/>
-  <circle cx="152" cy="99" r="7" fill="#4F46E5"/>
-  <circle cx="182" cy="110" r="8" fill="#06B6D4"/>
-  <circle cx="212" cy="120" r="7" fill="#10B981"/>
-</svg>
-"""
-    history_svg = """
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" width="360" height="220">
-  <rect width="360" height="220" fill="#FFFFFF"/>
-  <rect x="66" y="34" width="228" height="44" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.8"/>
-  <circle cx="92" cy="56" r="10" fill="#EEF2FF"/>
-  <polyline points="89,59 95,53 95,59" fill="none" stroke="#4F46E5" stroke-width="2" stroke-linecap="round"/>
-  <rect x="114" y="49" width="96" height="6" rx="3" fill="#334155"/>
-  <rect x="114" y="61" width="60" height="5" rx="2.5" fill="#94A3B8"/>
-  <rect x="242" y="49" width="34" height="14" rx="7" fill="#ECFDF5"/>
-  <rect x="66" y="88" width="228" height="44" rx="12" fill="#FFFFFF" stroke="#4F46E5" stroke-width="2"/>
-  <circle cx="92" cy="110" r="10" fill="#ECFEFF"/>
-  <rect x="114" y="103" width="112" height="6" rx="3" fill="#0F172A"/>
-  <rect x="114" y="115" width="74" height="5" rx="2.5" fill="#64748B"/>
-  <rect x="242" y="103" width="34" height="14" rx="7" fill="#EEF2FF"/>
-  <rect x="66" y="142" width="228" height="44" rx="12" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.8"/>
-  <circle cx="92" cy="164" r="10" fill="#ECFDF5"/>
-  <rect x="114" y="157" width="84" height="6" rx="3" fill="#475569"/>
-  <rect x="114" y="169" width="52" height="5" rx="2.5" fill="#94A3B8"/>
-</svg>
-"""
-    vault_svg = """
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" width="360" height="220">
-  <rect width="360" height="220" fill="#FFFFFF"/>
-  <circle cx="180" cy="110" r="78" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.8"/>
-  <path d="M 180 46 L 232 68 L 232 108 C 232 142 209 164 180 176 C 151 164 128 142 128 108 L 128 68 Z" fill="#EEF2FF" stroke="#4F46E5" stroke-width="3" stroke-linejoin="round"/>
-  <circle cx="180" cy="108" r="24" fill="#ECFDF5" stroke="#059669" stroke-width="2.4"/>
-  <polyline points="170,108 177,116 192,100" fill="none" stroke="#059669" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="102" cy="84" r="10" fill="#ECFEFF" stroke="#0891B2" stroke-width="2"/>
-  <circle cx="258" cy="136" r="10" fill="#ECFDF5" stroke="#10B981" stroke-width="2"/>
-</svg>
-"""
-    write_text(ILLUST_DIR / "illust_radar_discovery.svg", radar_svg)
-    write_text(ILLUST_DIR / "illust_transfer_stream.svg", transfer_svg)
-    write_text(ILLUST_DIR / "illust_history_ledger.svg", history_svg)
-    write_text(ILLUST_DIR / "illust_trusted_vault.svg", vault_svg)
-
-
-def _kf(t: float, val: List[float], end: bool = False) -> Dict[str, Any]:
-    if end:
-        return {"t": t, "s": val}
-    return {
-        "t": t,
-        "s": val,
-        "i": {"x": [0.4], "y": [1.0]},
-        "o": {"x": [0.2], "y": [0.0]},
-    }
-
-
-def _kf_scalar(t: float, val: float, end: bool = False) -> Dict[str, Any]:
-    if end:
-        return {"t": t, "s": [val]}
-    return {
-        "t": t,
-        "s": [val],
-        "i": {"x": [0.4], "y": [1.0]},
-        "o": {"x": [0.2], "y": [0.0]},
-    }
-
-
-def _lottie_root(name: str, w: int, h: int, op: int, layers: List[Dict[str, Any]]) -> Dict[str, Any]:
-    return {
-        "v": "5.7.6",
-        "fr": 60,
-        "ip": 0,
-        "op": op,
-        "w": w,
-        "h": h,
-        "nm": name,
-        "ddd": 0,
-        "assets": [],
-        "layers": layers,
-    }
-
-
-def _circle_ring_layer(
-    ind: int,
-    name: str,
-    cx: float,
-    cy: float,
-    diameter: float,
-    rgb: List[float],
-    stroke_width: float,
-    start_frame: int,
-    end_frame: int,
-    total_op: int,
-) -> Dict[str, Any]:
-    return {
-        "ddd": 0,
-        "ind": ind,
-        "ty": 4,
-        "nm": name,
-        "sr": 1,
-        "ks": {
-            "o": {
-                "a": 1,
-                "k": [
-                    _kf_scalar(start_frame, 0.0),
-                    _kf_scalar(start_frame + 16, 85.0),
-                    _kf_scalar(end_frame, 0.0, end=True),
-                ],
-            },
-            "r": {"a": 0, "k": 0},
-            "p": {"a": 0, "k": [cx, cy, 0]},
-            "a": {"a": 0, "k": [0, 0, 0]},
-            "s": {
-                "a": 1,
-                "k": [
-                    {
-                        "t": start_frame,
-                        "s": [28.0, 28.0, 100.0],
-                        "i": {"x": [0.2, 0.2, 0.2], "y": [1.0, 1.0, 1.0]},
-                        "o": {"x": [0.1, 0.1, 0.1], "y": [0.0, 0.0, 0.0]},
-                    },
-                    {"t": end_frame, "s": [100.0, 100.0, 100.0]},
-                ],
-            },
-        },
-        "ao": 0,
-        "shapes": [
-            {
-                "ty": "gr",
-                "nm": "RingGroup",
-                "it": [
-                    {
-                        "ty": "el",
-                        "d": 1,
-                        "s": {"a": 0, "k": [diameter, diameter]},
-                        "p": {"a": 0, "k": [0, 0]},
-                        "nm": "Ellipse",
-                    },
-                    {
-                        "ty": "st",
-                        "c": {"a": 0, "k": rgb + [1.0]},
-                        "o": {"a": 0, "k": 100},
-                        "w": {"a": 0, "k": stroke_width},
-                        "lc": 2,
-                        "lj": 2,
-                        "nm": "Stroke",
-                    },
-                    {
-                        "ty": "tr",
-                        "p": {"a": 0, "k": [0, 0]},
-                        "a": {"a": 0, "k": [0, 0]},
-                        "s": {"a": 0, "k": [100, 100]},
-                        "r": {"a": 0, "k": 0},
-                        "o": {"a": 0, "k": 100},
-                    },
-                ],
-            }
-        ],
-        "ip": 0,
-        "op": total_op,
-        "st": 0,
-        "bm": 0,
-    }
-
-
-def _solid_dot_layer(
-    ind: int,
-    name: str,
-    diameter: float,
-    rgb: List[float],
-    pos_kf: Any,
-    scale_kf: Any,
-    opacity_kf: Any,
-    total_op: int,
-) -> Dict[str, Any]:
-    return {
-        "ddd": 0,
-        "ind": ind,
-        "ty": 4,
-        "nm": name,
-        "sr": 1,
-        "ks": {
-            "o": opacity_kf,
-            "r": {"a": 0, "k": 0},
-            "p": pos_kf,
-            "a": {"a": 0, "k": [0, 0, 0]},
-            "s": scale_kf,
-        },
-        "ao": 0,
-        "shapes": [
-            {
-                "ty": "gr",
-                "nm": "DotGroup",
-                "it": [
-                    {
-                        "ty": "el",
-                        "d": 1,
-                        "s": {"a": 0, "k": [diameter, diameter]},
-                        "p": {"a": 0, "k": [0, 0]},
-                        "nm": "Dot",
-                    },
-                    {
-                        "ty": "fl",
-                        "c": {"a": 0, "k": rgb + [1.0]},
-                        "o": {"a": 0, "k": 100},
-                        "r": 1,
-                        "nm": "Fill",
-                    },
-                    {
-                        "ty": "tr",
-                        "p": {"a": 0, "k": [0, 0]},
-                        "a": {"a": 0, "k": [0, 0]},
-                        "s": {"a": 0, "k": [100, 100]},
-                        "r": {"a": 0, "k": 0},
-                        "o": {"a": 0, "k": 100},
-                    },
-                ],
-            }
-        ],
-        "ip": 0,
-        "op": total_op,
-        "st": 0,
-        "bm": 0,
-    }
-
-
-def generate_lottie_animations() -> None:
-    indigo = [0.310, 0.275, 0.898]   # #4F46E5
-    cyan = [0.024, 0.714, 0.831]     # #06B6D4
-    emerald = [0.063, 0.725, 0.506]  # #10B981
-    white = [1.0, 1.0, 1.0]
-
-    # 1. radar_scan.json (200x200, 120 frames = 2.0s smooth loop)
-    radar_layers = [
-        _solid_dot_layer(
-            1,
-            "CoreInner",
-            12,
-            white,
-            {"a": 0, "k": [100, 100, 0]},
-            {"a": 0, "k": [100, 100, 100]},
-            {"a": 0, "k": 100},
-            120,
-        ),
-        _solid_dot_layer(
-            2,
-            "CoreBeacon",
-            34,
-            indigo,
-            {"a": 0, "k": [100, 100, 0]},
-            {
-                "a": 1,
-                "k": [
-                    {
-                        "t": 0,
-                        "s": [94, 94, 100],
-                        "i": {"x": [0.4, 0.4, 0.4], "y": [1, 1, 1]},
-                        "o": {"x": [0.2, 0.2, 0.2], "y": [0, 0, 0]},
-                    },
-                    {
-                        "t": 60,
-                        "s": [108, 108, 100],
-                        "i": {"x": [0.4, 0.4, 0.4], "y": [1, 1, 1]},
-                        "o": {"x": [0.2, 0.2, 0.2], "y": [0, 0, 0]},
-                    },
-                    {"t": 120, "s": [94, 94, 100]},
-                ],
-            },
-            {"a": 0, "k": 100},
-            120,
-        ),
-        _circle_ring_layer(3, "Wave1", 100, 100, 176, indigo, 3.0, 0, 100, 120),
-        _circle_ring_layer(4, "Wave2", 100, 100, 176, cyan, 2.5, 40, 120, 120),
+def arc(cx, cy, r, a0, a1, color, width, opacity=1.0):
+    """Stroked arc from angle a0 to a1 (degrees, clockwise from east)."""
+    p = [
+        (cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a)))
+        for a in (a0, a1)
     ]
-    radar_json = _lottie_root("near_share_radar_scan", 200, 200, 120, radar_layers)
+    large = 1 if (a1 - a0) % 360 > 180 else 0
+    return (
+        f'<path d="M{p[0][0]:.2f} {p[0][1]:.2f}A{r:.2f} {r:.2f} 0 {large} 1 '
+        f'{p[1][0]:.2f} {p[1][1]:.2f}" fill="none" stroke="{color}" '
+        f'stroke-width="{width}" stroke-linecap="round" stroke-opacity="{opacity:.2f}"/>'
+    )
 
-    # 2. transfer_beam.json (240x80, 90 frames = 1.5s directional packet stream)
-    def packet(ind: int, name: str, rgb: List[float], delay: int) -> Dict[str, Any]:
-        t0 = delay
-        t1 = delay + 54
-        return _solid_dot_layer(
-            ind,
-            name,
-            14,
-            rgb,
-            {
-                "a": 1,
-                "k": [
-                    {
-                        "t": t0,
-                        "s": [36, 40, 0],
-                        "i": {"x": 0.35, "y": 1.0},
-                        "o": {"x": 0.2, "y": 0.0},
-                    },
-                    {"t": t1, "s": [204, 40, 0]},
-                ],
-            },
-            {"a": 0, "k": [100, 100, 100]},
-            {
-                "a": 1,
-                "k": [
-                    _kf_scalar(t0, 0.0),
-                    _kf_scalar(t0 + 10, 100.0),
-                    _kf_scalar(t1 - 10, 100.0),
-                    _kf_scalar(t1, 0.0, end=True),
-                ],
-            },
-            90,
+
+def ring(cx, cy, r, color, width, opacity=1.0):
+    return (
+        f'<circle cx="{cx}" cy="{cy}" r="{r:.2f}" fill="none" stroke="{color}" '
+        f'stroke-width="{width}" stroke-opacity="{opacity:.2f}"/>'
+    )
+
+
+def dot(cx, cy, r, color, opacity=1.0):
+    return f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="{color}" fill-opacity="{opacity:.2f}"/>'
+
+
+# --- Brand -------------------------------------------------------------------
+
+
+def mark():
+    """Two sources on a diagonal. Their wavefronts cross to form a lens."""
+    c, k, r, half = 512, 226, 384, 33
+    ax, ay, bx, by = c - k, c + k, c + k, c - k
+    # The tips of both arcs meet on the other diagonal, closing the lens.
+    dist = math.hypot(bx - ax, by - ay) / 2
+    half = math.degrees(math.acos(dist / r))
+    tip = r * math.sin(math.radians(half)) / math.sqrt(2)
+    lens = (
+        f'<path d="M{c - tip:.1f} {c - tip:.1f}A{r} {r} 0 0 1 {c + tip:.1f} {c + tip:.1f}'
+        f'A{r} {r} 0 0 1 {c - tip:.1f} {c - tip:.1f}z" fill="#FFFFFF"/>'
+    )
+    return (
+        lens
+        + arc(ax, ay, r, -45 - half, -45 + half, ION, 60)
+        + arc(bx, by, r, 135 - half, 135 + half, EMBER, 60)
+        + dot(ax, ay, 104, ION)
+        + dot(bx, by, 104, EMBER)
+    )
+
+
+def logo(background=True):
+    defs = (
+        '<radialGradient id="g" cx="50%" cy="50%" r="75%">'
+        '<stop offset="0%" stop-color="#17364F"/>'
+        f'<stop offset="100%" stop-color="{FIELD}"/></radialGradient>'
+    )
+    bg = '<rect width="1024" height="1024" fill="url(#g)"/>' if background else ""
+    return svg(1024, 1024, bg + mark(), defs if background else "")
+
+
+# --- Icons (48x48) -----------------------------------------------------------
+
+S = f'fill="none" stroke="{INK}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"'
+A = S.replace(INK, ION)
+
+
+def rect(x, y, w, h, r, style=S):
+    return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" {style}/>'
+
+
+def path(d, style=S):
+    return f'<path d="{d}" {style}/>'
+
+
+def fill(color, opacity=1):
+    return f'fill="{color}" fill-opacity="{opacity}"'
+
+
+LAPTOP = rect(9, 10, 30, 21, 3.5) + path("M5 37.5h38")
+MONITOR = rect(7, 9, 34, 23, 3.5) + path("M24 32v6.5M16.5 39h15")
+PAGE = path("M13 8h14.5L36 16.5V37a3 3 0 0 1-3 3H15a3 3 0 0 1-3-3V11a3 3 0 0 1 3-3z")
+FOLD = path("M27 8.5V17h8.5")
+
+ICONS = {
+    "device_iphone": rect(14, 5, 20, 38, 5.5) + path("M21 10.8h6", A),
+    "device_android": rect(14, 5, 20, 38, 4) + dot(24, 11, 1.9, ION) + path("M20.5 38h7"),
+    "device_ipad": rect(9, 6, 30, 36, 4.5) + path("M20 37.2h8", A),
+    "device_mac": LAPTOP + path("M21 10.5v2h6v-2", A),
+    "device_windows": MONITOR
+    + "".join(
+        rect(x, y, 5.6, 5.6, 1, fill(ION)) for x in (17.6, 24.8) for y in (13.9, 21.1)
+    ),
+    "device_linux": MONITOR + path("M15.5 17l4.5 4-4.5 4M23.5 25.5h7", A),
+    "device_generic": rect(7, 11, 25, 19, 3) + path("M7 36h15") + rect(29, 19, 13, 22, 3, A),
+    "file_image": rect(7, 9, 34, 30, 5)
+    + dot(31, 18, 3.2, ION)
+    + path("M8 33l9.5-10 7.5 8 4.5-4.5L40 36"),
+    "file_video": rect(7, 10, 34, 28, 5)
+    + f'<path d="M20.5 18.2v11.6L30 24z" {fill(ION)} stroke="{ION}" stroke-width="2.4" stroke-linejoin="round"/>',
+    "file_audio": path("M9 20v8M39 20v8") + path("M16.5 14v20M31.5 14v20") + path("M24 8v32", A),
+    "file_archive": path("M8 18l3-9h26l3 9v18a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4z")
+    + path("M8 18h32")
+    + path("M20 26h8", A),
+    "file_code": path("M16 13L6 24l10 11M32 13l10 11-10 11") + path("M27 10l-6 28", A),
+    "file_pdf": PAGE + FOLD + path("M18 33.5c4-3 6-7 5.500-10.500 1.500 5 4 7.500 7 7.500-4.500 0-8.500 1-12.500 3z", A),
+    "file_doc": PAGE + FOLD + path("M18 25h12M18 32h8", A),
+    "file_folder": path(
+        "M6 14a4 4 0 0 1 4-4h8.500l4.500 5H38a4 4 0 0 1 4 4v15a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z"
+    )
+    + path("M14 31h9", A),
+    "shield_blake3": path("M24 5.500l15 5.500v12c0 9.500-6.200 16-15 19.500C15.200 39 9 32.500 9 23V11z")
+    + path("M17.500 24l4.800 4.800 8.700-9.300", S.replace(INK, TRUST)),
+    "bolt_quic": path("M27 5.500L11 27h11l-2 15.500L37 21H25.500z", A),
+    "mesh_direct": path("M15.500 15.500l5 5M27.500 27.500l5 5", S)
+    + dot(11, 11, 5, ION)
+    + dot(37, 37, 5, EMBER)
+    + dot(24, 24, 3.200, INK),
+}
+
+# --- Illustrations (320x200) -------------------------------------------------
+
+
+def waves(cx, cy, color, start, step, count, peak=0.9, width=1.6):
+    return "".join(
+        ring(cx, cy, start + i * step, color, width, peak * (1 - i / count) ** 1.4)
+        for i in range(count)
+    )
+
+
+def illustrations():
+    alone = waves(160, 100, ION, 22, 13, 11) + dot(160, 100, 11, ION)
+    alone += "".join(
+        f'<circle cx="{x}" cy="{y}" r="9" fill="none" stroke="{INK}" stroke-opacity="0.5" '
+        'stroke-width="1.8" stroke-dasharray="3.500 4.500" stroke-linecap="round"/>'
+        for x, y in ((62, 54), (268, 72), (236, 164))
+    )
+
+    transfer = waves(84, 100, ION, 20, 12, 12) + waves(236, 100, EMBER, 20, 12, 12)
+    transfer += "".join(
+        rect(x - s / 2, 100 - s / 2, s, s, s * 0.28, fill(INK))
+        for x, s in ((126, 9), (148, 12), (174, 15))
+    )
+    transfer += dot(84, 100, 13, ION) + dot(236, 100, 13, EMBER)
+
+    # Past transfers settle into strata, newest on top.
+    history = ""
+    for i in range(9):
+        y = 58 + i * 13
+        pts = [
+            f"{x} {y + math.sin(x / 34 + i * 0.7) * (9 - i * 0.7):.1f}"
+            for x in range(36, 285, 8)
+        ]
+        color = EMBER if i in (2, 5) else ION
+        history += (
+            f'<polyline points="{" ".join(pts)}" fill="none" stroke="{color}" '
+            f'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" '
+            f'stroke-opacity="{1 - i * 0.095:.2f}"/>'
         )
+    history += dot(92, 62.5, 6, ION) + dot(206, 87, 6, EMBER)
 
-    transfer_layers = [
-        _solid_dot_layer(
-            1,
-            "SourceNode",
-            22,
-            indigo,
-            {"a": 0, "k": [28, 40, 0]},
-            {"a": 0, "k": [100, 100, 100]},
-            {"a": 0, "k": 100},
-            90,
-        ),
-        _solid_dot_layer(
-            2,
-            "DestNode",
-            22,
-            emerald,
-            {"a": 0, "k": [212, 40, 0]},
-            {"a": 0, "k": [100, 100, 100]},
-            {"a": 0, "k": 100},
-            90,
-        ),
-        packet(3, "Packet1", indigo, 0),
-        packet(4, "Packet2", cyan, 18),
-        packet(5, "Packet3", emerald, 36),
+    # Two rings linked for good.
+    vault = waves(130, 100, ION, 62, 10, 6, 0.4) + waves(190, 100, EMBER, 62, 10, 6, 0.4)
+    vault += ring(130, 100, 44, ION, 11) + ring(190, 100, 44, EMBER, 11)
+    vault += arc(130, 100, 44, -75, -10, ION, 11)
+    vault += dot(160, 100, 5.5, INK)
+
+    return {
+        "illust_radar_discovery": alone,
+        "illust_transfer_stream": transfer,
+        "illust_history_ledger": history,
+        "illust_trusted_vault": vault,
+    }
+
+
+# --- Lottie ------------------------------------------------------------------
+
+
+def rgb(hex_color):
+    return [int(hex_color[i : i + 2], 16) / 255 for i in (1, 3, 5)] + [1]
+
+
+def static(v):
+    return {"a": 0, "k": v}
+
+
+def keys(*frames):
+    """Eased keyframes from (time, value) pairs."""
+    out = []
+    for i, (t, v) in enumerate(frames):
+        v = v if isinstance(v, list) else [v]
+        k = {"t": t, "s": v}
+        if i < len(frames) - 1:
+            k["i"] = {"x": [0.3], "y": [1]}
+            k["o"] = {"x": [0.3], "y": [0]}
+        out.append(k)
+    return {"a": 1, "k": out}
+
+
+def layer(ind, name, shapes, op, pos, scale=None, opacity=None):
+    group = shapes + [
+        {
+            "ty": "tr",
+            "p": static([0, 0]),
+            "a": static([0, 0]),
+            "s": static([100, 100]),
+            "r": static(0),
+            "o": static(100),
+        }
     ]
-    transfer_json = _lottie_root("near_share_transfer_beam", 240, 80, 90, transfer_layers)
+    return {
+        "ddd": 0, "ind": ind, "ty": 4, "nm": name, "sr": 1, "ao": 0,
+        "ks": {
+            "o": opacity or static(100),
+            "r": static(0),
+            "p": pos if isinstance(pos, dict) else static(pos + [0]),
+            "a": static([0, 0, 0]),
+            "s": scale or static([100, 100, 100]),
+        },
+        "shapes": [{"ty": "gr", "nm": name, "it": group}],
+        "ip": 0, "op": op, "st": 0, "bm": 0,
+    }  # fmt: skip
 
-    # 3. sas_shield_lock.json (160x160, 100 frames)
-    shield_layers = [
-        _solid_dot_layer(
-            1,
-            "CenterLockDot",
-            14,
-            white,
-            {"a": 0, "k": [80, 80, 0]},
-            {"a": 0, "k": [100, 100, 100]},
-            {"a": 0, "k": 100},
-            100,
-        ),
-        _solid_dot_layer(
-            2,
-            "ShieldCore",
-            52,
-            emerald,
-            {"a": 0, "k": [80, 80, 0]},
-            {
-                "a": 1,
-                "k": [
-                    {
-                        "t": 0,
-                        "s": [88, 88, 100],
-                        "i": {"x": [0.3, 0.3, 0.3], "y": [1, 1, 1]},
-                        "o": {"x": [0.2, 0.2, 0.2], "y": [0, 0, 0]},
-                    },
-                    {
-                        "t": 50,
-                        "s": [104, 104, 100],
-                        "i": {"x": [0.3, 0.3, 0.3], "y": [1, 1, 1]},
-                        "o": {"x": [0.2, 0.2, 0.2], "y": [0, 0, 0]},
-                    },
-                    {"t": 100, "s": [88, 88, 100]},
-                ],
-            },
-            {"a": 0, "k": 100},
-            100,
-        ),
-        _circle_ring_layer(3, "TrustHalo1", 80, 80, 136, emerald, 3.0, 0, 90, 100),
-        _circle_ring_layer(4, "TrustHalo2", 80, 80, 136, indigo, 2.2, 30, 100, 100),
+
+def ellipse(d):
+    return {"ty": "el", "d": 1, "s": static([d, d]), "p": static([0, 0]), "nm": "e"}
+
+
+def l_fill(color):
+    return {"ty": "fl", "c": static(rgb(color)), "o": static(100), "r": 1, "nm": "f"}
+
+
+def l_stroke(color, w):
+    return {
+        "ty": "st", "c": static(rgb(color)), "o": static(100), "w": static(w),
+        "lc": 2, "lj": 2, "nm": "s",
+    }  # fmt: skip
+
+
+def l_dot(ind, d, color, op, pos, **kw):
+    return layer(ind, f"dot{ind}", [ellipse(d), l_fill(color)], op, pos, **kw)
+
+
+def l_wave(ind, d, color, op, pos, t0, t1, w=4):
+    return layer(
+        ind, f"wave{ind}", [ellipse(d), l_stroke(color, w)], op, pos,
+        scale=keys((t0, [16, 16, 100]), (t1, [100, 100, 100])),
+        opacity=keys((t0, 0), (t0 + 10, 95), (t1, 0)),
+    )  # fmt: skip
+
+
+def lottie(name, w, h, op, layers):
+    return {
+        "v": "5.7.6", "fr": 60, "ip": 0, "op": op, "w": w, "h": h, "nm": name,
+        "ddd": 0, "assets": [], "layers": layers,
+    }  # fmt: skip
+
+
+def animations():
+    # Mid-tone versions that stay readable on both themes.
+    ion, ember, trust = "#2F97EE", "#F07A3C", "#2FB877"
+    scan = [l_dot(1, 30, ion, 120, [100, 100])] + [
+        l_wave(2 + i, 180, ion, 120, [100, 100], i * 24, i * 24 + 72) for i in range(3)
     ]
-    shield_json = _lottie_root("near_share_sas_shield", 160, 160, 100, shield_layers)
-
-    # 4. hotspot_beacon.json (160x160, 110 frames)
-    hotspot_layers = [
-        _solid_dot_layer(
-            1,
-            "BeaconPin",
-            10,
-            white,
-            {"a": 0, "k": [80, 80, 0]},
-            {"a": 0, "k": [100, 100, 100]},
-            {"a": 0, "k": 100},
-            110,
-        ),
-        _solid_dot_layer(
-            2,
-            "BeaconHub",
-            32,
-            cyan,
-            {"a": 0, "k": [80, 80, 0]},
-            {"a": 0, "k": [100, 100, 100]},
-            {"a": 0, "k": 100},
-            110,
-        ),
-        _circle_ring_layer(3, "MeshWaveA", 80, 80, 140, cyan, 3.0, 0, 85, 110),
-        _circle_ring_layer(4, "MeshWaveB", 80, 80, 140, indigo, 2.5, 28, 110, 110),
+    beam = [l_dot(1, 24, ion, 90, [24, 40]), l_dot(2, 24, ember, 90, [216, 40])]
+    for i in range(4):
+        t0 = i * 12
+        beam.append(
+            l_dot(
+                3 + i, 11, ion if i < 2 else ember, 90,
+                keys((t0, [40, 40, 0]), (t0 + 44, [200, 40, 0])),
+                opacity=keys((t0, 0), (t0 + 10, 100), (t0 + 34, 100), (t0 + 44, 0)),
+            )
+        )  # fmt: skip
+    # Two sources slide together, then a tick confirms they match.
+    tick = {
+        "ty": "sh", "nm": "tick",
+        "ks": static({"c": False, "v": [[-17, 1], [-5, 13], [18, -12]],
+                      "i": [[0, 0]] * 3, "o": [[0, 0]] * 3}),
+    }  # fmt: skip
+    trim = {
+        "ty": "tm", "nm": "trim", "s": static(0), "o": static(0), "m": 1,
+        "e": keys((44, 0), (66, 100)),
+    }  # fmt: skip
+    match = [
+        layer(1, "tick", [tick, trim, l_stroke("#FFFFFF", 7)], 100, [80, 80],
+              opacity=keys((42, 0), (46, 100))),
+        l_dot(2, 78, trust, 100, [80, 80],
+              scale=keys((34, [0, 0, 100]), (56, [100, 100, 100]))),
+        l_dot(3, 34, ion, 100, keys((0, [30, 80, 0]), (38, [80, 80, 0]))),
+        l_dot(4, 34, ember, 100, keys((0, [130, 80, 0]), (38, [80, 80, 0]))),
+        l_wave(5, 150, trust, 100, [80, 80], 38, 92),
+    ]  # fmt: skip
+    beacon = [l_dot(1, 28, ion, 110, [80, 80])] + [
+        l_wave(2 + i, 146, ember if i else ion, 110, [80, 80], i * 30, i * 30 + 74)
+        for i in range(2)
     ]
-    hotspot_json = _lottie_root("near_share_hotspot_beacon", 160, 160, 110, hotspot_layers)
+    return {
+        "radar_scan": lottie("scan", 200, 200, 120, scan),
+        "transfer_beam": lottie("beam", 240, 80, 90, beam),
+        "sas_shield_lock": lottie("match", 160, 160, 100, match),
+        "hotspot_beacon": lottie("beacon", 160, 160, 110, beacon),
+    }
 
-    ANIM_DIR.mkdir(parents=True, exist_ok=True)
-    (ANIM_DIR / "radar_scan.json").write_text(json.dumps(radar_json), encoding="utf-8")
-    (ANIM_DIR / "transfer_beam.json").write_text(json.dumps(transfer_json), encoding="utf-8")
-    (ANIM_DIR / "sas_shield_lock.json").write_text(json.dumps(shield_json), encoding="utf-8")
-    (ANIM_DIR / "hotspot_beacon.json").write_text(json.dumps(hotspot_json), encoding="utf-8")
+
+# --- Rasterising -------------------------------------------------------------
 
 
-def main() -> None:
-    generate_brand_svgs()
-    generate_duotone_icons()
-    generate_illustrations()
-    generate_lottie_animations()
-    print("Generated brand SVGs, 18 duotone SVG icons, 4 spot illustrations, and 4 Lottie JSON animations.")
+def feature_graphic():
+    body = f'<rect width="1024" height="500" fill="{FIELD}"/>'
+    body += waves(300, 250, ION, 60, 26, 26, 0.85, 3) + waves(724, 250, EMBER, 60, 26, 26, 0.85, 3)
+    body += dot(300, 250, 34, ION) + dot(724, 250, 34, EMBER)
+    body += "".join(
+        rect(x - s / 2, 250 - s / 2, s, s, s * 0.28, fill("#FFFFFF"))
+        for x, s in ((410, 20), (466, 28), (534, 36), (612, 44))
+    )
+    return svg(1024, 500, body)
+
+
+def png(svg_text, w, h, out, transparent=False):
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        page = Path(tmp) / "p.html"
+        page.write_text(
+            "<style>*{margin:0}svg{display:block;width:%dpx;height:%dpx}</style>%s"
+            % (w, h, svg_text)
+        )
+        subprocess.run(
+            [
+                CHROME, "--headless", "--disable-gpu", "--hide-scrollbars",
+                f"--user-data-dir={tmp}/profile", "--force-device-scale-factor=1",
+                f"--default-background-color={'00000000' if transparent else 'ffffffff'}",
+                f"--window-size={w},{h}", f"--screenshot={out}", page.as_uri(),
+            ],
+            check=True, capture_output=True, timeout=60,
+        )  # fmt: skip
+
+
+def main():
+    write(ASSETS / "brand/near_share_logo.svg", logo())
+    write(ASSETS / "brand/near_share_mark.svg", logo(background=False))
+    for name, body in ICONS.items():
+        write(ASSETS / f"icons/{name}.svg", svg(48, 48, body))
+    drawings = illustrations()
+    for name, body in drawings.items():
+        write(ASSETS / f"illustrations/{name}.svg", svg(320, 200, body))
+    for name, data in animations().items():
+        write(ASSETS / f"animations/{name}.json", json.dumps(data))
+    write(ROOT / "docs/brand/feature_graphic.svg", feature_graphic())
+
+    if "--png" in sys.argv:
+        clear = logo(background=False)
+        png(logo(), 1024, 1024, ASSETS / "brand/near_share_logo_1024.png")
+        png(clear, 1024, 1024, ASSETS / "brand/near_share_mark_1024.png", True)
+        png(feature_graphic(), 1024, 500, ROOT / "docs/brand/feature_graphic.png")
+        for name, body in drawings.items():
+            panel = f'<rect width="320" height="200" fill="{FIELD}"/>'
+            png(svg(320, 200, panel + body), 960, 600, ASSETS / f"illustrations/{name}.png")
+        for i, suffix in enumerate(("", "@2x", "@3x"), 1):
+            png(clear, 160 * i, 160 * i, IOS_LAUNCH / f"LaunchImage{suffix}.png", True)
+        for density, k in {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}.items():
+            size = int(160 * k)
+            png(clear, size, size, ANDROID_RES / f"drawable-{density}/splash_mark.png", True)
+    print("Assets generated.")
 
 
 if __name__ == "__main__":
