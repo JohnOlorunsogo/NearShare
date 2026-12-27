@@ -89,7 +89,14 @@ class _PromptHostState extends ConsumerState<PromptHost>
   /// A closing prompt can build again after the next one has opened, and must
   /// not take its place. That one would then stay open once answered.
   void _noteOpen(String id, BuildContext promptContext) {
-    if (id == _openId) _openContext = promptContext;
+    if (id != _openId) return;
+    if (_openContext == null) {
+      // It may have been withdrawn before there was anything to close.
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _sync();
+      });
+    }
+    _openContext = promptContext;
   }
 
   /// Removes exactly the prompt's own route, even if something is on top.

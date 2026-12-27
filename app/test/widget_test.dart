@@ -802,6 +802,25 @@ void main() {
     });
   });
 
+  testWidgets('a prompt that ends before it is drawn does not stay', (
+    tester,
+  ) async {
+    final fake = FakeEngineRepository();
+    await start(tester, app(fake), size: phone);
+    fake
+      ..emit(_sas('s1', 'Pixel 9 Pro'))
+      ..emit(
+        const TransferFinishedEvent(transferId: 's1', status: 'cancelled'),
+      );
+    await tester.pumpAndSettle();
+    expect(find.text('Do these codes match?'), findsNothing);
+
+    // The next one still opens.
+    fake.emit(_sas('s2', 'Pixel 9 Pro'));
+    await tester.pumpAndSettle();
+    expect(find.text('Do these codes match?'), findsOneWidget);
+  });
+
   group('Resuming', () {
     TransferFinishedEvent failed(String id) => TransferFinishedEvent(
       transferId: id,
