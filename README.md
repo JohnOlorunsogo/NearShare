@@ -19,7 +19,7 @@ Near Share sends files directly from one device to another over your local netwo
 - **Works between different systems.** A phone can send to a laptop, whichever systems they run.
 - **Checks who you're talking to.** New devices show the same six digits on both screens. Trust a device once and you won't be asked again.
 - **Encrypts every transfer** from end to end, and verifies each file when it arrives.
-- **Picks up where it stopped.** An interrupted transfer can resume instead of starting over.
+- **Picks up where it stopped.** If a transfer is interrupted, the sender can resume it for as long as the app stays open.
 - **Works without a router.** Supported Android phones can start their own hotspot or Wi-Fi Direct link for the other device to join.
 
 In the app, blue always means this device and what it sends. Orange always means the other device and what it sends you.
@@ -48,7 +48,8 @@ Devices on the same network usually find each other without help. When they don'
 | QR code | Scan it from Near Share on Android or iOS |
 | Link | Open a `nearshare://pair` link on Android, iOS or macOS, or paste it on any device |
 | PIN | Type the address and one-time PIN shown on the other device |
-| Bluetooth and NFC | On phones that support them |
+| Bluetooth | On phones that support it |
+| NFC | Tap two Android phones together |
 
 ## Build it yourself
 
@@ -68,6 +69,8 @@ flutter run
 ```
 
 The Rust engine is compiled as part of the Flutter build. The minimum versions are Android 7.0, iOS 15 and macOS 12.
+
+On an iPhone, keep Near Share open until a transfer is done. The screen stays on by itself, but iOS pauses the app soon after you leave it.
 
 ### Run the checks
 
@@ -96,7 +99,7 @@ flowchart LR
   Core <-->|"QUIC, mutual TLS 1.3"| Peer["Another device"]
 ```
 
-- **Discovery:** mDNS on the local network, with QR, link, PIN, Bluetooth and NFC as alternatives.
+- **Discovery:** mDNS on the local network, with QR, link, PIN, Bluetooth and Android NFC as alternatives.
 - **Identity:** each device has its own Ed25519 key, and trusted devices are recognised by it.
 - **Transport:** QUIC with mutual TLS 1.3, one stream per file.
 - **Verification:** a BLAKE3 hash of every file is checked before the file gets its final name.
@@ -111,3 +114,7 @@ flowchart LR
 | [`docs/brand/`](docs/brand) | Banner and store artwork |
 
 To go deeper, read the [wire protocol](docs/protocol.md), the [original specification](docs/spec.md) and its [review](docs/spec_review.md).
+
+## License
+
+Licensed under either the [Apache License 2.0](LICENSE-APACHE) or the [MIT License](LICENSE-MIT), whichever you prefer.
