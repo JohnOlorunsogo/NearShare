@@ -35,20 +35,28 @@
 <div class="phone b"><img src="../screenshots/phone_transfer.png"></div>
 <div class="phone c"><img src="../screenshots/phone_history.png"></div>
 <script>
-  // Two wave sources, as in the app: blue is this device, orange is the other.
-  const c = document.getElementById('w'), g = c.getContext('2d');
-  const W = c.width, H = c.height, im = g.createImageData(W, H);
-  const A = [1286, 700], B = [2278, 700], P = 58, R = 1250;
-  const bg = [7, 19, 31], blue = [79, 179, 255], warm = [255, 154, 98];
-  const ring = d => { const x = Math.abs(((d / P) % 1) - .5) * P; return Math.max(0, 1 - Math.abs(x - 0) / 3.2); };
-  const fall = d => Math.max(0, 1 - d / R) ** 1.5;
-  for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i += 4) {
-    const da = Math.hypot(x - A[0], y - A[1]), db = Math.hypot(x - B[0], y - B[1]);
-    const quiet = Math.min(1, Math.max(.10, (x - 760) / 420));
-    const a = ring(da) * fall(da) * .8 * quiet, b = ring(db) * fall(db) * .8 * quiet, m = a * b * 3;
-    for (let k = 0; k < 3; k++)
-      im.data[i + k] = bg[k] + (blue[k] - bg[k]) * a + (warm[k] - bg[k]) * b + 255 * m;
-    im.data[i + 3] = 255;
-  }
-  g.putImageData(im, 0, 0);
+  // The app's radar behind the phones. Matches app/lib/core/ui/radar_scope.dart.
+  const g = document.getElementById('w').getContext('2d');
+  g.scale(2, 2);
+  g.translate(891, 332);
+  const TAU = 2 * Math.PI, R = 404, face = R - 18, beam = -0.30 * TAU, trail = 0.34;
+  const ion = a => `rgba(79,179,255,${a})`;
+  const disc = (r, fill) => { g.beginPath(); g.arc(0, 0, r, 0, TAU); g.fillStyle = fill; g.fill(); };
+  disc(R, '#16293A');
+  ['#0E2030', '#112A3F', '#15344F', '#193F60'].forEach((c, n) => disc(face * (4 - n) / 4, c));
+
+  const glow = g.createConicGradient(beam - trail * TAU, 0, 0);
+  for (let n = 0; n <= 6; n++) glow.addColorStop(trail * n / 6, ion(.6 * (n / 6) ** 2.2));
+  glow.addColorStop(Math.min(1, trail + .0001), ion(0));
+  disc(face, glow);
+  g.lineCap = 'round';
+  const line = (a, from, to, width, color) => {
+    g.beginPath();
+    g.moveTo(from * Math.cos(a), from * Math.sin(a));
+    g.lineTo(to * Math.cos(a), to * Math.sin(a));
+    g.lineWidth = width; g.strokeStyle = color; g.stroke();
+  };
+  line(beam, 0, face - 1, 3, ion(1));
+  for (let d = 0; d < 360; d += 6)
+    line(d / 360 * TAU, R - 5, R - (d % 30 ? 9 : 13), d % 30 ? 1.2 : 2.4, '#93ACBC');
 </script>
