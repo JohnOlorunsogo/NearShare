@@ -28,9 +28,6 @@ abstract final class AppAssets {
   static const String illustVault =
       'assets/illustrations/illust_trusted_vault.svg';
 
-  /// Concentric radar sweep Lottie animation.
-  static const String animRadar = 'assets/animations/radar_scan.json';
-
   /// Directional encrypted packet beam Lottie animation.
   static const String animTransferBeam = 'assets/animations/transfer_beam.json';
 
