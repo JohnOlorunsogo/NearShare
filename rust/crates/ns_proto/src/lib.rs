@@ -22,9 +22,9 @@ pub use pairing::{
     pake_confirm_mac, render_qr_matrix,
 };
 pub use proximity::{
-    BLE_ACTIVE_SCAN_TIMEOUT_SECS, BLE_BOOTSTRAP_CHAR_UUID, BLE_SERVICE_UUID, ChunkManifest,
+    BLE_ACTIVE_SCAN_TIMEOUT_SECS, BLE_BOOTSTRAP_CHAR_UUID, BLE_SERVICE_UUID,
     DEFAULT_RSSI_THRESHOLD_DBM, MAX_BOOTSTRAP_CBOR_LEN, NFC_HCE_AID_HEX, NFC_MIME_TYPE,
-    RssiProximityFilter, VERIFIED_CHUNK_SIZE, decode_bootstrap_cbor, encode_bootstrap_cbor,
+    decode_bootstrap_cbor, encode_bootstrap_cbor,
 };
 pub use sanitize::{sanitize_filename, sanitize_relative_path};
 pub use sas::{TLS_SAS_EXPORTER_LABEL, commit, format_sas_code, sas_code, verify_commit};
