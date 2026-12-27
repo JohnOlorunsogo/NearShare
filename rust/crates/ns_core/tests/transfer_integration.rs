@@ -1,5 +1,5 @@
 use ns_core::{
-    DiscoveredPeer, Engine, EngineConfig, EngineEvent, Store, TransferDirection,
+    DiscoveredPeer, Engine, EngineConfig, EngineEvent, Identity, Store, TransferDirection,
     TransferFileRecord, TransferRecord, TransferStatus,
 };
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -9,10 +9,7 @@ use tempfile::TempDir;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-async fn spawn_pair(
-    seed_a: [u8; 32],
-    seed_b: [u8; 32],
-) -> (TempDir, TempDir, Engine, Engine) {
+async fn spawn_pair(seed_a: [u8; 32], seed_b: [u8; 32]) -> (TempDir, TempDir, Engine, Engine) {
     let dir_a = TempDir::new().unwrap();
     let dir_b = TempDir::new().unwrap();
 
@@ -186,10 +183,11 @@ async fn multi_file_transfer_with_sas_and_trust_skip() {
             status,
             ..
         } = next_event(&mut rx_b).await
-            && transfer_id == tid2 {
-                assert_eq!(status, TransferStatus::Completed);
-                break;
-            }
+            && transfer_id == tid2
+        {
+            assert_eq!(status, TransferStatus::Completed);
+            break;
+        }
     }
 
     a.shutdown().await;
@@ -200,13 +198,12 @@ async fn multi_file_transfer_with_sas_and_trust_skip() {
 async fn wrong_pinned_pubkey_aborts_connection() {
     let (dir_a, _dir_b, a, b) = spawn_pair([3u8; 32], [4u8; 32]).await;
 
-    // Overwrite B's peer entry in A with a bogus pubkey (simulating MitM / spoof).
-    let mut wrong_key = b.public_key_bytes();
-    wrong_key[0] ^= 0xFF;
+    // Another device is announced at B's address.
+    let absent = Identity::from_seed([33u8; 32]).unwrap();
     a.push_external_peer(DiscoveredPeer {
-        id: b.device_id().clone(),
-        pubkey: wrong_key,
-        name: "Spoofed B".into(),
+        id: absent.device_id().clone(),
+        pubkey: absent.public_key_bytes(),
+        name: "Absent".into(),
         model: "Test".into(),
         addrs: vec![SocketAddr::new(
             IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -220,7 +217,10 @@ async fn wrong_pinned_pubkey_aborts_connection() {
     std::fs::write(&file, b"top secret").unwrap();
 
     let mut rx_a = a.subscribe();
-    let tid = a.send(b.device_id().clone(), vec![file]).await.unwrap();
+    let tid = a
+        .send(absent.device_id().clone(), vec![file])
+        .await
+        .unwrap();
 
     loop {
         if let EngineEvent::TransferFinished {
@@ -431,7 +431,11 @@ async fn cancelled_sender_withdraws_the_receivers_prompt() {
 
     for rx in [&mut rx_a, &mut rx_b] {
         loop {
-            if let EngineEvent::TransferFinished { transfer_id, status, .. } = next_event(rx).await
+            if let EngineEvent::TransferFinished {
+                transfer_id,
+                status,
+                ..
+            } = next_event(rx).await
             {
                 assert_eq!(transfer_id, tid);
                 assert_eq!(status, TransferStatus::Cancelled);
@@ -466,7 +470,13 @@ async fn renamed_device_keeps_its_name_after_reconnecting() {
 fn parts_in(dir: &std::path::Path) -> usize {
     std::fs::read_dir(dir)
         .unwrap()
-        .filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "nspart"))
+        .filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|x| x == "nspart")
+        })
         .count()
 }
 
@@ -477,7 +487,10 @@ async fn cancelled_receive_uses_the_new_folder_and_leaves_nothing() {
     b.set_download_dir(chosen.clone()).await.unwrap();
 
     let file = dir_a.path().join("big.bin");
-    std::fs::File::create(&file).unwrap().set_len(8 << 30).unwrap();
+    std::fs::File::create(&file)
+        .unwrap()
+        .set_len(8 << 30)
+        .unwrap();
     let mut rx_a = a.subscribe();
     let mut rx_b = b.subscribe();
     let tid = a.send(b.device_id().clone(), vec![file]).await.unwrap();
@@ -531,7 +544,10 @@ async fn old_partial_files_are_removed_at_start() {
         store
             .create_transfer(&TransferRecord {
                 id,
-                peer_id: ns_core::Identity::from_seed([9u8; 32]).unwrap().device_id().clone(),
+                peer_id: ns_core::Identity::from_seed([9u8; 32])
+                    .unwrap()
+                    .device_id()
+                    .clone(),
                 peer_name: "Device A".into(),
                 direction: TransferDirection::Receive,
                 status: TransferStatus::Failed,

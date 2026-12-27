@@ -4,8 +4,8 @@ use crate::identity::DeviceId;
 use crate::tls::export_sas_keying_material;
 use crate::transport::{recv_control, send_control};
 use ns_proto::{
-    Control, HotspotCredentials, PairingPayload, QrMatrix, decode_pairing_uri, format_pin,
-    pake_confirm_mac,
+    Control, HotspotCredentials, PairingPayload, QrMatrix, decode_bootstrap_cbor,
+    decode_pairing_uri, format_pin, pake_confirm_mac,
 };
 use rand::Rng;
 use spake2::{Ed25519Group, Identity as SpakeIdentity, Password, Spake2};
@@ -50,8 +50,19 @@ pub struct PairingPreview {
 
 /// Read a pairing link so the user can be asked before anything happens.
 pub fn preview_pairing_uri(uri: &str, now_epoch_sec: i64) -> Result<PairingPreview> {
-    let payload = decode_pairing_uri(uri, now_epoch_sec)
+    let payload =
+        decode_pairing_uri(uri, now_epoch_sec).map_err(|e| EngineError::Pairing(e.to_string()))?;
+    preview(payload)
+}
+
+/// Read a payload received over Bluetooth or NFC without pairing.
+pub fn preview_proximity_bootstrap(cbor: &[u8], now_epoch_sec: i64) -> Result<PairingPreview> {
+    let payload = decode_bootstrap_cbor(cbor, now_epoch_sec)
         .map_err(|e| EngineError::Pairing(e.to_string()))?;
+    preview(payload)
+}
+
+fn preview(payload: PairingPayload) -> Result<PairingPreview> {
     Ok(PairingPreview {
         id: verified_device_id(&payload)?,
         name: payload.name,
@@ -175,7 +186,9 @@ pub async fn run_pake_initiator(
 
     let expected_resp = pake_confirm_mac(&shared_key, &exporter, "responder");
     if blake3::Hash::from(resp_mac) != blake3::Hash::from(expected_resp) {
-        return Err(EngineError::Pairing("PIN mismatch (key confirmation failed)".into()));
+        return Err(EngineError::Pairing(
+            "PIN mismatch (key confirmation failed)".into(),
+        ));
     }
 
     match recv_control(ctrl_recv).await? {

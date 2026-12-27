@@ -233,6 +233,9 @@ abstract final class AppIcons {
   /// Rename / edit pencil icon.
   static const IconData edit = LucideIcons.pencil;
 
+  /// More actions for one item.
+  static const IconData more = LucideIcons.ellipsisVertical;
+
   /// Fingerprint / public key icon.
   static const IconData fingerprint = LucideIcons.fingerprintPattern;
 

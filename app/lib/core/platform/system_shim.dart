@@ -5,8 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 
-/// Links opened from outside the app, the app's page in system settings, and
-/// the device's own name.
+/// Links opened from outside the app, the app's page in system settings, the
+/// device's own name, and keeping the device awake.
 class SystemShim {
   static const _channel = MethodChannel('dev.nearshare.app/system');
   final _log = Logger('SystemShim');
@@ -36,9 +36,14 @@ class SystemShim {
 
   Future<void> openAppSettings() => _invoke<void>('openAppSettings');
 
-  Future<T?> _invoke<T>(String method) async {
+  /// Tells the system whether files are moving, so it does not put the device
+  /// to sleep. Android has a foreground service for this instead.
+  Future<void> setTransferring(bool on) =>
+      _invoke<void>('setTransferring', {'on': on});
+
+  Future<T?> _invoke<T>(String method, [Map<String, Object>? args]) async {
     try {
-      return await _channel.invokeMethod<T>(method);
+      return await _channel.invokeMethod<T>(method, args);
     } on MissingPluginException {
       return null;
     } on PlatformException catch (e) {

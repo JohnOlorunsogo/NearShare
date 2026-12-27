@@ -136,10 +136,19 @@ class _DeviceRow extends ConsumerWidget {
               ],
             ),
           ),
-          IconButton(
-            tooltip: 'Rename ${device.name}',
-            onPressed: () => _rename(context, ref),
-            icon: const Icon(AppIcons.edit, size: 18),
+          PopupMenuButton<void>(
+            tooltip: 'Options for ${device.name}',
+            icon: const Icon(AppIcons.more, size: 18),
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                onTap: () => _rename(context, ref),
+                child: const Text('Rename'),
+              ),
+              PopupMenuItem(
+                onTap: () => _forget(context, ref),
+                child: const Text('Forget'),
+              ),
+            ],
           ),
           Semantics(
             label: 'Trust ${device.name}',
@@ -175,6 +184,23 @@ class _DeviceRow extends ConsumerWidget {
     } catch (e) {
       if (context.mounted) showNotice(context, describeError(e));
     }
+  }
+
+  Future<void> _forget(BuildContext context, WidgetRef ref) async {
+    final agreed = await confirmAction(
+      context,
+      title: 'Forget ${device.name}?',
+      message:
+          'It will no longer be trusted, and the name you gave it is removed. '
+          'To trust it again, compare codes or pair again.',
+      action: 'Forget',
+    );
+    if (!agreed || !context.mounted) return;
+    await _apply(
+      context,
+      ref,
+      () => ref.read(engineRepositoryProvider).forgetDevice(device.id),
+    );
   }
 
   Future<void> _rename(BuildContext context, WidgetRef ref) async {

@@ -4,7 +4,9 @@ pub mod discovery;
 pub mod engine;
 pub mod error;
 pub mod identity;
+pub mod offer;
 pub mod pairing;
+mod session;
 pub mod store;
 pub mod tls;
 pub mod transfer;
@@ -16,7 +18,7 @@ pub use error::{EngineError, Result};
 pub use identity::{DeviceId, Identity, extract_ed25519_pubkey};
 pub use pairing::{
     PairingPreview, PairingQrInfo, PinPairingInfo, QrPairOutcome, local_lan_addrs,
-    preview_pairing_uri,
+    preview_pairing_uri, preview_proximity_bootstrap,
 };
 pub use store::{
     KnownDevice, Store, TransferDirection, TransferFileRecord, TransferRecord, TransferStatus,

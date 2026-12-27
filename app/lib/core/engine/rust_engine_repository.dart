@@ -49,8 +49,13 @@ class RustEngineRepository implements EngineRepository {
   Future<String> sendFiles({
     required String peerId,
     required List<String> filePaths,
+    String? resumeId,
   }) {
-    return frb.sendFiles(peerId: peerId, filePaths: filePaths);
+    return frb.sendFiles(
+      peerId: peerId,
+      filePaths: filePaths,
+      resumeId: resumeId,
+    );
   }
 
   @override
@@ -138,15 +143,8 @@ class RustEngineRepository implements EngineRepository {
   }
 
   @override
-  Future<PairingPreview> previewPairingLink(String uri) async {
-    final dto = await frb.previewPairingUri(uri: uri);
-    return PairingPreview(
-      id: dto.id,
-      name: dto.name,
-      model: dto.model,
-      hotspotSsid: dto.hotspotSsid,
-    );
-  }
+  Future<PairingPreview> previewPairingLink(String uri) async =>
+      _mapPreview(await frb.previewPairingUri(uri: uri));
 
   @override
   Future<Peer> pairFromQr({required String uri, bool trust = true}) async {
@@ -200,9 +198,11 @@ class RustEngineRepository implements EngineRepository {
   Future<String> sendFds({
     required String peerId,
     required List<SharedFdItem> fds,
+    String? resumeId,
   }) {
     return frb.sendFds(
       peerId: peerId,
+      resumeId: resumeId,
       fds: fds
           .map(
             (f) => frb.FdItemDto(
@@ -233,6 +233,17 @@ class RustEngineRepository implements EngineRepository {
   Future<List<int>> encodeProximityBootstrap({int ttlSecs = 120}) async {
     return frb.encodeProximityBootstrap(ttlSecs: BigInt.from(ttlSecs));
   }
+
+  @override
+  Future<PairingPreview> previewProximityBootstrap(List<int> cbor) async =>
+      _mapPreview(await frb.previewProximityBootstrap(cbor: cbor));
+
+  @override
+  Future<void> clearHistory() => frb.clearHistory();
+
+  @override
+  Future<void> forgetDevice(String deviceId) =>
+      frb.forgetDevice(deviceId: deviceId);
 
   @override
   Future<QrPairOutcome> ingestProximityBootstrap({
@@ -291,6 +302,13 @@ class RustEngineRepository implements EngineRepository {
 
   @override
   Future<void> shutdown() => frb.shutdownEngine();
+
+  PairingPreview _mapPreview(frb.PairingPreviewDto dto) => PairingPreview(
+    id: dto.id,
+    name: dto.name,
+    model: dto.model,
+    hotspotSsid: dto.hotspotSsid,
+  );
 
   Peer _mapPeer(frb.PeerDto dto) => Peer(
     id: dto.id,
@@ -365,6 +383,11 @@ class RustEngineRepository implements EngineRepository {
           totalBytes: dto.totalBytes.toInt(),
           peerTrusted: dto.peerTrusted,
         ),
+      ),
+      frb.EngineEventKind.transferStarted => TransferStartedEvent(
+        transferId: dto.transferId ?? '',
+        peerName: dto.peerName ?? ActiveTransfer.unknownPeer,
+        isSend: dto.isSend,
       ),
       frb.EngineEventKind.transferProgress => TransferProgressEvent(
         transferId: dto.transferId ?? '',

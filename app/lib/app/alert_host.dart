@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/engine/engine_models.dart';
 import '../core/engine/engine_providers.dart';
 import '../core/platform/alert_shim.dart';
+import '../core/platform/system_shim.dart';
 import '../core/ui/app_components.dart';
 
 /// Turns what the engine reports into sounds while the app is on screen and
@@ -36,6 +37,7 @@ class _AlertHostState extends ConsumerState<AlertHost>
   final _announced = <String>{};
   final _notified = <String>{};
   Timer? _progressTimer;
+  bool _transferring = false;
   bool _onScreen = true;
 
   @override
@@ -224,13 +226,21 @@ class _AlertHostState extends ConsumerState<AlertHost>
       _progressTimer?.cancel();
       _progressTimer = null;
       _alerts.hideProgress();
+      _setTransferring(false);
     } else if (_progressTimer == null) {
+      _setTransferring(true);
       _showProgress(state);
       _progressTimer = Timer.periodic(
         _progressInterval,
         (_) => _showProgress(ref.read(engineUiProvider)),
       );
     }
+  }
+
+  void _setTransferring(bool on) {
+    if (on == _transferring) return;
+    _transferring = on;
+    unawaited(ref.read(systemShimProvider).setTransferring(on));
   }
 
   void _showProgress(EngineUiState state) {

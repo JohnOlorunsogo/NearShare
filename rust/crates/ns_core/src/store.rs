@@ -129,8 +129,7 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
 
-        let current_version: i64 =
-            conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let current_version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if current_version < SCHEMA_VERSION {
             conn.execute_batch(
                 "
@@ -183,6 +182,8 @@ impl Store {
         })
     }
 
+    /// Add a device, or update what a known one says about itself. Never changes
+    /// whether a known device is trusted: the caller's copy may be out of date.
     pub fn upsert_device(&self, device: &KnownDevice) -> Result<()> {
         let conn = self.conn.lock().expect("store lock poisoned");
         conn.execute(
@@ -191,8 +192,7 @@ impl Store {
              ON CONFLICT(id) DO UPDATE SET
                name = excluded.name,
                model = excluded.model,
-               last_seen = excluded.last_seen,
-               trusted = CASE WHEN excluded.trusted = 1 THEN 1 ELSE devices.trusted END",
+               last_seen = excluded.last_seen",
             params![
                 device.id.as_str(),
                 device.pubkey.as_slice(),
@@ -252,6 +252,27 @@ impl Store {
             params![id.as_str(), name],
         )?;
         Ok(())
+    }
+
+    /// Delete a device, its trust and its user-chosen name. Returns the name
+    /// the device gives itself, if it was known.
+    pub fn forget_device(&self, id: &DeviceId) -> Result<Option<String>> {
+        let mut conn = self.conn.lock().expect("store lock poisoned");
+        let tx = conn.transaction()?;
+        let name = tx
+            .query_row(
+                "SELECT name FROM devices WHERE id = ?1",
+                params![id.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        tx.execute(
+            "DELETE FROM device_aliases WHERE id = ?1",
+            params![id.as_str()],
+        )?;
+        tx.execute("DELETE FROM devices WHERE id = ?1", params![id.as_str()])?;
+        tx.commit()?;
+        Ok(name)
     }
 
     /// The user-chosen name for a device, if one was set.
@@ -390,6 +411,20 @@ impl Store {
         Ok(())
     }
 
+    /// Record where a received file was finally saved.
+    pub fn set_file_path(&self, transfer_id: Uuid, file_id: u32, path: &Path) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock poisoned");
+        conn.execute(
+            "UPDATE transfer_files SET path = ?1 WHERE transfer_id = ?2 AND file_id = ?3",
+            params![
+                path.to_string_lossy(),
+                transfer_id.to_string(),
+                file_id as i64
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn get_transfer(&self, id: Uuid) -> Result<Option<TransferRecord>> {
         let conn = self.conn.lock().expect("store lock poisoned");
         let transfer = conn
@@ -419,6 +454,19 @@ impl Store {
         };
         rec.files = Self::load_files(&conn, rec.id)?;
         Ok(Some(rec))
+    }
+
+    /// Forget every transfer that has ended. Received files are not touched.
+    pub fn clear_history(&self) -> Result<()> {
+        let conn = self.conn.lock().expect("store lock poisoned");
+        conn.execute(
+            "DELETE FROM transfers WHERE status NOT IN (?1, ?2)",
+            params![
+                TransferStatus::Pending.as_str(),
+                TransferStatus::InProgress.as_str(),
+            ],
+        )?;
+        Ok(())
     }
 
     pub fn list_history(&self, limit: u32) -> Result<Vec<TransferRecord>> {
@@ -499,9 +547,17 @@ mod tests {
         store.set_trusted(&dev_id, true).unwrap();
         assert!(store.get_device(&dev_id).unwrap().unwrap().trusted);
 
-        // Re-upserting with trusted=false should not revoke trust.
+        // Seeing the device again changes trust in neither direction.
         store.upsert_device(&dev).unwrap();
         assert!(store.get_device(&dev_id).unwrap().unwrap().trusted);
+        store.set_trusted(&dev_id, false).unwrap();
+        store
+            .upsert_device(&KnownDevice {
+                trusted: true,
+                ..dev.clone()
+            })
+            .unwrap();
+        assert!(!store.get_device(&dev_id).unwrap().unwrap().trusted);
 
         let tid = Uuid::new_v4();
         let rec = TransferRecord {

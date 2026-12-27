@@ -59,7 +59,9 @@ class FakeEngineRepository implements EngineRepository {
   Future<String> sendFiles({
     required String peerId,
     required List<String> filePaths,
+    String? resumeId,
   }) async {
+    resumedIds.add(resumeId);
     const tid = 'transfer-fake-1';
     emit(
       const TransferProgressEvent(
@@ -105,6 +107,13 @@ class FakeEngineRepository implements EngineRepository {
   @override
   Future<List<TransferRecord>> getHistory({int limit = 50}) async =>
       List.unmodifiable(_history.take(limit));
+
+  @override
+  Future<void> clearHistory() async => _history.clear();
+
+  @override
+  Future<void> forgetDevice(String deviceId) async =>
+      _devices.removeWhere((d) => d.id == deviceId);
 
   @override
   Future<List<KnownDevice>> getDevices() async => List.unmodifiable(_devices);
@@ -243,10 +252,15 @@ class FakeEngineRepository implements EngineRepository {
   Future<String> sendFds({
     required String peerId,
     required List<SharedFdItem> fds,
+    String? resumeId,
   }) async {
+    resumedIds.add(resumeId);
     sentFds.addAll(fds);
-    return 'transfer-fd-1';
+    return resumeId ?? 'transfer-fd-1';
   }
+
+  /// The `resumeId` of every send, which is `null` for a new one.
+  final List<String?> resumedIds = [];
 
   /// Everything passed to [sendFds].
   final List<SharedFdItem> sentFds = [];
@@ -268,10 +282,22 @@ class FakeEngineRepository implements EngineRepository {
       const [1, 2, 3, 4];
 
   @override
+  Future<PairingPreview> previewProximityBootstrap(List<int> cbor) async =>
+      const PairingPreview(
+        id: 'ble-peer-1',
+        name: 'BLE Peer',
+        model: 'android',
+      );
+
+  /// The trust asked for by every [ingestProximityBootstrap].
+  final List<bool> proximityTrust = [];
+
+  @override
   Future<QrPairOutcome> ingestProximityBootstrap({
     required List<int> cbor,
     bool trust = false,
   }) async {
+    proximityTrust.add(trust);
     const peer = Peer(
       id: 'ble-peer-1',
       pubkeyHex: '44',

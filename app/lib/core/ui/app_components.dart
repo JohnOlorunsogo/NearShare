@@ -514,6 +514,33 @@ void showNotice(BuildContext context, String message) {
     ..showSnackBar(SnackBar(content: Text(message)));
 }
 
+/// Asks before something that cannot be undone. Returns whether to go ahead.
+Future<bool> confirmAction(
+  BuildContext context, {
+  required String title,
+  required String message,
+  required String action,
+}) async {
+  final agreed = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(title),
+      content: Text(message),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(action),
+        ),
+      ],
+    ),
+  );
+  return agreed ?? false;
+}
+
 /// Turns an engine or platform error into something a person can act on.
 String describeError(Object error) {
   final raw = error.toString();
@@ -527,6 +554,26 @@ String describeError(Object error) {
       has('sas verification')) {
     return "The codes didn't match. Check the digits, or start again with a "
         'new code.';
+  }
+  if (has('nobody confirmed the codes')) {
+    return 'Nobody confirmed the codes in time. Send again to get new ones.';
+  }
+  if (has(': busy') || has('too many code prompts')) {
+    return 'The other device is busy with other requests. Try again in a '
+        'moment.';
+  }
+  if (has(': ioerror')) {
+    return "The other device couldn't read or save a file. Check its free "
+        'space and try again.';
+  }
+  if (has('changed while sending')) {
+    return 'A file changed while it was being sent. Send it again.';
+  }
+  if (has('cannot be resumed')) {
+    return "This transfer can't be resumed. Send the files again.";
+  }
+  if (has('too many files') || has('file list too long')) {
+    return 'That is too many files for one transfer. Send fewer at once.';
   }
   if (has('exactly 6 digits')) return 'Enter all 6 digits of the PIN.';
   if (has('host:port')) {

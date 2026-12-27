@@ -184,6 +184,19 @@ class ActiveTransfer {
     this.error,
   });
 
+  /// A transfer about which nothing but its ID is known yet.
+  const ActiveTransfer.unknown(String transferId)
+    : this(
+        transferId: transferId,
+        peerName: unknownPeer,
+        bytesDone: 0,
+        totalBytes: 0,
+        filesDone: 0,
+        totalFiles: 0,
+        speedBps: 0,
+        status: 'in_progress',
+      );
+
   /// Shown until the peer's real name is known.
   static const String unknownPeer = 'Nearby device';
 
@@ -223,6 +236,19 @@ class ActiveTransfer {
       status == 'cancelled' ||
       status == 'failed' ||
       status == 'rejected';
+
+  /// This transfer, running again after it had ended.
+  ActiveTransfer restarted() => ActiveTransfer(
+    transferId: transferId,
+    peerName: peerName,
+    isSend: isSend,
+    bytesDone: bytesDone,
+    totalBytes: totalBytes,
+    filesDone: filesDone,
+    totalFiles: totalFiles,
+    speedBps: 0,
+    status: isSend ? 'pending' : 'in_progress',
+  );
 
   ActiveTransfer copyWith({
     String? peerName,
@@ -275,6 +301,19 @@ final class SasRequiredEvent extends EngineEvent {
 final class IncomingOfferEvent extends EngineEvent {
   const IncomingOfferEvent(this.offer);
   final IncomingOffer offer;
+}
+
+/// A transfer began, or one that had failed is being resumed.
+final class TransferStartedEvent extends EngineEvent {
+  const TransferStartedEvent({
+    required this.transferId,
+    required this.peerName,
+    required this.isSend,
+  });
+
+  final String transferId;
+  final String peerName;
+  final bool isSend;
 }
 
 final class TransferProgressEvent extends EngineEvent {
@@ -418,7 +457,7 @@ class PinPairingInfo {
   final int expiresAtEpochSec;
 }
 
-/// Detached Unix file descriptor item received from Android `content://` share intents.
+/// An open file that only Android could open, handed over as a descriptor.
 @immutable
 class SharedFdItem {
   const SharedFdItem({
