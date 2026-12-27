@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -388,9 +389,16 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
   final Set<String> _cancelledHere = {};
   final Set<String> _outgoing = {};
 
+  /// What each send of this session was made of, so it can be tried again.
+  final Map<String, ({Peer peer, List<StagedFile> files})> _sources = {};
+
   /// Whether the user answered this offer, so the other device did not
   /// withdraw it.
   bool wasAnsweredHere(String id) => _answeredHere.contains(id);
+
+  /// Whether [resume] can continue this transfer.
+  bool canResume(ActiveTransfer t) =>
+      t.status == 'failed' && _sources.containsKey(t.transferId);
 
   /// Whether this device, rather than the other one, cancelled a transfer.
   bool wasCancelledHere(String id) => _cancelledHere.contains(id);
@@ -443,6 +451,8 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
         state = state.copyWith(sasQueue: [...state.sasQueue, prompt]);
       case IncomingOfferEvent(:final offer):
         state = state.copyWith(offerQueue: [...state.offerQueue, offer]);
+      case TransferStartedEvent():
+        _onStarted(event);
       case TransferProgressEvent():
         _onProgress(event);
       case TransferFinishedEvent():
@@ -453,23 +463,29 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
     }
   }
 
+  /// Only this, or the user resuming it, brings an ended transfer back to life.
+  void _onStarted(TransferStartedEvent event) {
+    final id = event.transferId;
+    final prev = state.activeTransfers[id];
+    if (prev != null && !prev.isTerminal) {
+      _putTransfer(prev.copyWith(peerName: event.peerName));
+      return;
+    }
+    _cancelledHere.remove(id);
+    final transfer = prev ?? ActiveTransfer.unknown(id);
+    _putTransfer(
+      transfer
+          .copyWith(peerName: event.peerName, isSend: event.isSend)
+          .restarted(),
+    );
+  }
+
   void _onProgress(TransferProgressEvent event) {
     final prev = state.activeTransfers[event.transferId];
     // A late tick must not bring a finished transfer back to life.
     if (prev != null && (prev.isTerminal || prev.isSaving)) return;
     final samples = [...?prev?.speedSamples, event.speedBps.toDouble()];
-    final base =
-        prev ??
-        ActiveTransfer(
-          transferId: event.transferId,
-          peerName: ActiveTransfer.unknownPeer,
-          bytesDone: 0,
-          totalBytes: 0,
-          filesDone: 0,
-          totalFiles: 0,
-          speedBps: 0,
-          status: 'in_progress',
-        );
+    final base = prev ?? ActiveTransfer.unknown(event.transferId);
     _putTransfer(
       base.copyWith(
         bytesDone: event.bytesDone,
@@ -483,28 +499,6 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
         status: 'in_progress',
       ),
     );
-    // Auto-accepted transfers start without an offer, so look up who it is.
-    if (prev == null) unawaited(_identifyTransfer(event.transferId));
-  }
-
-  Future<void> _identifyTransfer(String transferId) async {
-    try {
-      final history = await ref
-          .read(engineRepositoryProvider)
-          .getHistory(limit: 20);
-      if (!ref.mounted) return;
-      final record = history.where((r) => r.id == transferId).firstOrNull;
-      final current = state.activeTransfers[transferId];
-      if (record == null || current == null) return;
-      _putTransfer(
-        current.copyWith(
-          peerName: record.peerName,
-          isSend: record.direction == 'send',
-        ),
-      );
-    } catch (e) {
-      _log.fine('Could not identify transfer $transferId: $e');
-    }
   }
 
   void _onFinished(TransferFinishedEvent event) {
@@ -569,6 +563,7 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
     final prev = state.activeTransfers[id];
     if (prev != null) {
       _putTransfer(prev.copyWith(status: event.status, error: event.error));
+      if (event.status != 'failed') _sources.remove(id);
     } else {
       _earlyFinishes[id] = event;
     }
@@ -587,19 +582,14 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
   }) {
     _outgoing.add(id);
     final early = _earlyFinishes.remove(id);
-    final existing = state.activeTransfers[id];
-    final transfer =
-        existing?.copyWith(peerName: peer.name, isSend: true) ??
-        ActiveTransfer(
-          transferId: id,
-          peerName: peer.name,
-          bytesDone: 0,
-          totalBytes: bytes,
-          filesDone: 0,
-          totalFiles: files,
-          speedBps: 0,
-          status: 'pending',
-        );
+    final existing =
+        state.activeTransfers[id] ?? ActiveTransfer.unknown(id).restarted();
+    final transfer = existing.copyWith(
+      peerName: peer.name,
+      isSend: true,
+      totalBytes: math.max(existing.totalBytes, bytes),
+      totalFiles: math.max(existing.totalFiles, files),
+    );
     _putTransfer(
       early == null
           ? transfer
@@ -607,40 +597,58 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
     );
   }
 
-  Future<String> sendFds(Peer peer, List<SharedFdItem> fds) async {
-    final tid = await ref
-        .read(engineRepositoryProvider)
-        .sendFds(peerId: peer.id, fds: fds);
-    _registerOutgoing(
-      tid,
-      peer,
-      files: fds.length,
-      bytes: fds.fold<int>(0, (sum, f) => sum + f.size),
-    );
-    return tid;
-  }
-
   /// Sends files the user picked. They stay staged for other peers.
-  Future<String> sendStaged(Peer peer, List<StagedFile> files) async {
-    final locations = [for (final f in files) f.location];
-    if (!files.any((f) => f.isContentUri)) return sendFiles(peer, locations);
-    final shim = ref.read(shareIntentShimProvider);
-    final fds = await shim.openFiles(locations);
+  Future<String> sendStaged(Peer peer, List<StagedFile> files) =>
+      _send(peer, files);
+
+  Future<String> sendFiles(Peer peer, List<String> paths) =>
+      _send(peer, [for (final p in paths) StagedFile.path(p)]);
+
+  /// Continues a failed send where it stopped. See [canResume].
+  Future<void> resume(String transferId) async {
+    final failed = state.activeTransfers[transferId];
+    final source = _sources[transferId];
+    if (failed == null || source == null || !canResume(failed)) return;
+    _putTransfer(failed.restarted());
     try {
-      return await sendFds(peer, fds);
-    } catch (_) {
-      // The engine only takes over the descriptors once a transfer starts.
-      await shim.closeFds(fds);
-      rethrow;
+      await _send(source.peer, source.files, resumeId: transferId);
+    } catch (e) {
+      _failLocally(transferId, '$e');
     }
   }
 
-  Future<String> sendFiles(Peer peer, List<String> paths) async {
-    final tid = await ref
-        .read(engineRepositoryProvider)
-        .sendFiles(peerId: peer.id, filePaths: paths);
-    _registerOutgoing(tid, peer, files: paths.length, bytes: 0);
-    return tid;
+  Future<String> _send(
+    Peer peer,
+    List<StagedFile> files, {
+    String? resumeId,
+  }) async {
+    final repo = ref.read(engineRepositoryProvider);
+    final locations = [for (final f in files) f.location];
+    final String id;
+    var count = files.length;
+    var bytes = 0;
+    if (files.any((f) => f.isContentUri)) {
+      final shim = ref.read(shareIntentShimProvider);
+      final fds = await shim.openFiles(locations);
+      count = fds.length;
+      bytes = fds.fold<int>(0, (sum, f) => sum + f.size);
+      try {
+        id = await repo.sendFds(peerId: peer.id, fds: fds, resumeId: resumeId);
+      } catch (_) {
+        // The engine only takes over the descriptors once a transfer starts.
+        await shim.closeFds(fds);
+        rethrow;
+      }
+    } else {
+      id = await repo.sendFiles(
+        peerId: peer.id,
+        filePaths: locations,
+        resumeId: resumeId,
+      );
+    }
+    _sources[id] = (peer: peer, files: files);
+    _registerOutgoing(id, peer, files: count, bytes: bytes);
+    return id;
   }
 
   /// Answers one specific security prompt.
@@ -722,6 +730,9 @@ class EngineUiNotifier extends Notifier<EngineUiState> {
 
   /// Removes finished transfers from this session's list. History keeps them.
   void clearFinished() {
+    _sources.removeWhere(
+      (id, _) => state.activeTransfers[id]?.isTerminal ?? true,
+    );
     state = state.copyWith(
       activeTransfers: {
         for (final e in state.activeTransfers.entries)
@@ -747,40 +758,21 @@ final knownDevicesProvider = FutureProvider<List<KnownDevice>>((ref) async {
   return ref.watch(engineRepositoryProvider).getDevices();
 });
 
-/// Pending files shared into Near Share from another app's Share Sheet.
-class PendingShareNotifier extends Notifier<List<SharedFdItem>> {
-  late final ShareIntentShim _shim = ref.read(shareIntentShimProvider);
-
+/// Files shared into Near Share from another app, waiting for a device.
+class PendingShareNotifier extends Notifier<List<StagedFile>> {
   @override
-  List<SharedFdItem> build() {
-    _shim.listen((items) {
-      unawaited(_shim.closeFds(state));
-      state = items;
+  List<StagedFile> build() {
+    ref.watch(shareIntentShimProvider).listen((files) {
+      if (ref.mounted) state = files;
     });
-    unawaited(_loadInitial());
     return const [];
   }
 
-  Future<void> _loadInitial() async {
-    final initial = await _shim.consumeInitialSharedFds();
-    if (initial.isNotEmpty) {
-      state = initial;
-    }
-  }
-
-  /// Forgets the items after they were handed to the engine, which now owns
-  /// (and closes) their file descriptors.
-  void markSent() => state = const [];
-
-  /// Drops items that were never sent and closes their file descriptors.
-  void discard() {
-    unawaited(_shim.closeFds(state));
-    state = const [];
-  }
+  void clear() => state = const [];
 }
 
 final pendingShareItemsProvider =
-    NotifierProvider<PendingShareNotifier, List<SharedFdItem>>(
+    NotifierProvider<PendingShareNotifier, List<StagedFile>>(
       PendingShareNotifier.new,
     );
 

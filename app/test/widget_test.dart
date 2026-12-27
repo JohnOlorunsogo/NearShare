@@ -802,7 +802,220 @@ void main() {
     });
   });
 
+  group('Resuming', () {
+    TransferFinishedEvent failed(String id) => TransferFinishedEvent(
+      transferId: id,
+      status: 'failed',
+      error: 'network transport error: connection lost',
+    );
+
+    testWidgets('a failed send continues under the same ID', (tester) async {
+      final fake = FakeEngineRepository(initialPeers: const [_pixel]);
+      await start(tester, app(fake), size: phone);
+      await container(tester)
+          .read(engineUiProvider.notifier)
+          .sendFiles(_pixel, ['/tmp/a']);
+      await tapText(tester, 'Transfers');
+      expect(find.text('Resume'), findsNothing);
+      fake.emit(failed('transfer-fake-1'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('connection was lost'), findsOneWidget);
+
+      // A tick that comes late does not bring it back.
+      fake.emit(_progress('transfer-fake-1'));
+      await tester.pumpAndSettle();
+      expect(find.text('Failed'), findsOneWidget);
+
+      await tapText(tester, 'Resume');
+      expect(fake.resumedIds, [null, 'transfer-fake-1']);
+      expect(find.text('Sending to Pixel 9 Pro'), findsOneWidget);
+      expect(find.text('Failed'), findsNothing);
+      expect(find.textContaining('connection was lost'), findsNothing);
+    });
+
+    testWidgets('only failed sends offer it, until they are cleared', (
+      tester,
+    ) async {
+      final fake = FakeEngineRepository(initialPeers: const [_pixel]);
+      await start(tester, app(fake), size: phone);
+      final notifier = container(tester).read(engineUiProvider.notifier);
+      await notifier.sendFiles(_pixel, ['/tmp/a']);
+      fake
+        ..emit(
+          const TransferStartedEvent(
+            transferId: 'in',
+            peerName: 'Studio Mac',
+            isSend: false,
+          ),
+        )
+        ..emit(failed('in'))
+        ..emit(failed('transfer-fake-1'));
+      await tester.pumpAndSettle();
+      await tapText(tester, 'Transfers');
+      expect(find.text('Failed'), findsNWidgets(2));
+      expect(find.text('Resume'), findsOneWidget);
+
+      await tapText(tester, 'Clear');
+      await notifier.resume('transfer-fake-1');
+      expect(fake.resumedIds, [null]);
+    });
+
+    testWidgets('a receiver sees a resumed transfer move again', (
+      tester,
+    ) async {
+      final fake = FakeEngineRepository();
+      await start(tester, app(fake), size: phone);
+      const started = TransferStartedEvent(
+        transferId: 'in',
+        peerName: 'Studio Mac',
+        isSend: false,
+      );
+      fake
+        ..emit(started)
+        ..emit(_progress('in'))
+        ..emit(failed('in'));
+      await tester.pumpAndSettle();
+      await tapText(tester, 'Transfers');
+      expect(find.text('From Studio Mac'), findsOneWidget);
+
+      fake
+        ..emit(started)
+        ..emit(_progress('in'));
+      await tester.pumpAndSettle();
+      expect(find.text('Receiving from Studio Mac'), findsOneWidget);
+      expect(find.text('Failed'), findsNothing);
+    });
+
+    testWidgets('files shared on Android are opened when sent, each time', (
+      tester,
+    ) async {
+      const share = MethodChannel('dev.nearshare.app/share');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(share, (call) async {
+        calls.add(call.method);
+        return switch (call.method) {
+          'takeShared' => [
+            {'location': 'content://cloud/1', 'name': 'a.pdf', 'size': null},
+          ],
+          'openFiles' => [
+            {'fd': 7, 'name': 'a.pdf', 'size': 10},
+          ],
+          _ => null,
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(share, null));
+      final fake = FakeEngineRepository(initialPeers: const [_pixel]);
+      await start(tester, app(fake), size: phone);
+      expect(find.text('1 item ready'), findsOneWidget);
+      expect(calls, ['takeShared']);
+
+      await tapText(tester, 'Send');
+      fake.emit(failed('transfer-fd-1'));
+      await tester.pumpAndSettle();
+      await tapText(tester, 'Resume');
+      expect(calls.where((c) => c == 'openFiles'), hasLength(2));
+      expect(fake.resumedIds, [null, 'transfer-fd-1']);
+      expect(container(tester).read(pendingShareItemsProvider), isEmpty);
+    });
+  });
+
+  testWidgets('the device stays awake only while files move', (tester) async {
+    const system = MethodChannel('dev.nearshare.app/system');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final awake = <Object?>[];
+    messenger.setMockMethodCallHandler(system, (call) async {
+      if (call.method == 'setTransferring') {
+        awake.add((call.arguments as Map)['on']);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(system, null));
+    final fake = FakeEngineRepository();
+    await start(tester, app(fake), size: phone);
+    fake
+      ..emit(_progress('a'))
+      ..emit(_progress('b'));
+    await tester.pump();
+    expect(awake, [true]);
+    fake.emit(
+      const TransferFinishedEvent(transferId: 'a', status: 'completed'),
+    );
+    await tester.pump();
+    expect(awake, [true]);
+    fake.emit(const TransferFinishedEvent(transferId: 'b', status: 'failed'));
+    await tester.pumpAndSettle();
+    expect(awake, [true, false]);
+  });
+
   group('History and devices', () {
+    testWidgets('history is cleared only after asking', (tester) async {
+      final fake = FakeEngineRepository(initialHistory: const [_record]);
+      await start(tester, app(fake), size: phone);
+      await tapText(tester, 'History');
+      await tapText(tester, 'Clear');
+      await tapText(tester, 'Cancel');
+      expect(find.text('From Studio Mac'), findsOneWidget);
+
+      await tapText(tester, 'Clear');
+      await tester.tap(find.widgetWithText(FilledButton, 'Clear history'));
+      await tester.pumpAndSettle();
+      expect(find.text('No transfers yet'), findsOneWidget);
+      expect(find.text('Clear'), findsNothing);
+    });
+
+    testWidgets('long file lists are cut short', (tester) async {
+      final fake = FakeEngineRepository(
+        initialHistory: [
+          TransferRecord(
+            id: 'big',
+            peerId: 'peer-1',
+            peerName: 'Studio Mac',
+            direction: 'send',
+            status: 'completed',
+            createdAtEpochSec: 1700000000,
+            totalBytes: 0,
+            files: [
+              for (var i = 0; i < 250; i++)
+                TransferFile(
+                  transferId: 'big',
+                  fileId: i,
+                  name: 'photo $i.jpg',
+                  size: 0,
+                  path: '/tmp/$i',
+                  bytesDone: 0,
+                  status: 'completed',
+                ),
+            ],
+          ),
+        ],
+      );
+      await start(tester, app(fake), size: phone);
+      await tapText(tester, 'History');
+      await tapText(tester, 'To Studio Mac');
+      expect(find.text('photo 99.jpg'), findsOneWidget);
+      expect(find.text('photo 100.jpg'), findsNothing);
+      expect(find.text('and 150 more'), findsOneWidget);
+    });
+
+    testWidgets('a device is forgotten only after asking', (tester) async {
+      final fake = FakeEngineRepository(initialDevices: const [_knownStudio]);
+      await start(tester, app(fake), size: phone);
+      await tapText(tester, 'Devices');
+      final options = find.byTooltip('Options for Studio Mac');
+      await tester.tap(options);
+      await tester.pumpAndSettle();
+      await tapText(tester, 'Forget');
+      await tapText(tester, 'Cancel');
+      expect(find.text('Studio Mac'), findsOneWidget);
+
+      await tester.tap(options);
+      await tester.pumpAndSettle();
+      await tapText(tester, 'Forget');
+      await tapText(tester, 'Forget');
+      expect(find.text('No devices yet'), findsOneWidget);
+    });
+
     testWidgets('history filters, searches, and opens', (tester) async {
       final fake = FakeEngineRepository(initialHistory: const [_record]);
       await start(tester, app(fake), size: phone);
@@ -830,8 +1043,9 @@ void main() {
       await tapText(tester, 'Devices');
       expect(find.text('cc99aa…00ff11'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Rename Studio Mac'));
+      await tester.tap(find.byTooltip('Options for Studio Mac'));
       await tester.pumpAndSettle();
+      await tapText(tester, 'Rename');
       await tester.enterText(find.byType(TextField), 'Edit bay');
       await tester.pump();
       await tapText(tester, 'Rename');
@@ -1009,6 +1223,37 @@ void main() {
       expect(shim.stops, 1);
     });
 
+    testWidgets('an NFC tap pairs only after asking', (tester) async {
+      final fake = FakeEngineRepository();
+      final proximity = _FakeProximity(fake);
+      await start(tester, app(fake, proximity: proximity), size: phone);
+      proximity.attachHandlers();
+      Future<void> tap() async {
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'dev.nearshare.app/proximity',
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('onBootstrapReceived', {
+              'cbor': Uint8List.fromList([1, 2]),
+              'source': 'nfc',
+            }),
+          ),
+          (_) {},
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await tap();
+      expect(find.text('Pair with BLE Peer?'), findsOneWidget);
+      expect(find.textContaining('You tapped an NFC tag'), findsOneWidget);
+      await tapText(tester, 'Cancel');
+      expect(fake.proximityTrust, isEmpty);
+
+      await tap();
+      await tapText(tester, 'Pair and trust');
+      expect(fake.proximityTrust, [true]);
+      expect(find.text('Paired with BLE Peer'), findsOneWidget);
+    });
+
     testWidgets('Bluetooth search toggles', (tester) async {
       final fake = FakeEngineRepository();
       await start(
@@ -1028,6 +1273,14 @@ void main() {
       ('AnyhowException(SAS verification failed or rejected)', "didn't match"),
       ('AnyhowException(network transport error: timed out)', "Couldn't reach"),
       ('AnyhowException(peer not found: abc)', 'no longer nearby'),
+      ('peer stopped the transfer: Busy', 'busy'),
+      ('peer stopped the transfer: IoError', "couldn't read or save"),
+      ('peer stopped the transfer: SasMismatch', "didn't match"),
+      ('peer stopped the transfer: HashMismatch', 'damaged'),
+      ('I/O error: file changed while sending: a.txt', 'changed'),
+      ('pairing failed: nobody confirmed the codes in time', 'Nobody'),
+      ('protocol error: this transfer cannot be resumed', "can't be resumed"),
+      ('protocol error: invalid offer: too many files, the limit', 'too many'),
       ('Exception: disk on fire', 'disk on fire'),
     ]) {
       expect(describeError(raw), contains(expected));
@@ -1056,6 +1309,7 @@ class _InstantRepository extends FakeEngineRepository {
   Future<String> sendFiles({
     required String peerId,
     required List<String> filePaths,
+    String? resumeId,
   }) async {
     emit(
       const TransferFinishedEvent(transferId: 'instant', status: 'completed'),

@@ -31,6 +31,24 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     super.dispose();
   }
 
+  Future<void> _clear() async {
+    final agreed = await confirmAction(
+      context,
+      title: 'Clear history?',
+      message:
+          'This removes the list and any unfinished downloads. Files you '
+          'received stay where they are.',
+      action: 'Clear history',
+    );
+    if (!agreed) return;
+    try {
+      await ref.read(engineRepositoryProvider).clearHistory();
+      ref.invalidate(historyProvider);
+    } catch (e) {
+      if (mounted) showNotice(context, describeError(e));
+    }
+  }
+
   bool _matches(TransferRecord r) {
     final isSend = r.direction == 'send';
     if (_filter == _Filter.sent && !isSend) return false;
@@ -46,6 +64,10 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     final history = ref.watch(historyProvider);
     return AppPage(
       title: 'History',
+      actions: [
+        if (history.value?.isNotEmpty ?? false)
+          TextButton(onPressed: _clear, child: const Text('Clear')),
+      ],
       children: [
         history.when(
           loading: () => const LoadingBlock(),
@@ -147,6 +169,9 @@ class _RecordCard extends StatefulWidget {
 }
 
 class _RecordCardState extends State<_RecordCard> {
+  /// A sent folder can hold thousands of files, too many to lay out at once.
+  static const _visible = 100;
+
   bool _open = false;
 
   @override
@@ -230,8 +255,16 @@ class _RecordCardState extends State<_RecordCard> {
                       padding: const EdgeInsets.symmetric(vertical: 6),
                       child: Column(
                         children: [
-                          for (final f in r.files)
+                          for (final f in r.files.take(_visible))
                             FileRow(name: f.name, size: f.size),
+                          if (count > _visible)
+                            Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: Text(
+                                'and ${count - _visible} more',
+                                style: text.bodySmall,
+                              ),
+                            ),
                         ],
                       ),
                     ),

@@ -146,16 +146,21 @@ mod tests {
             any::<[u8; 32]>().prop_map(|hash| Control::SasCommit { hash }),
             any::<[u8; 32]>().prop_map(|nonce| Control::SasNonce { nonce }),
             any::<[u8; 32]>().prop_map(|nonce| Control::SasReveal { nonce }),
-            (
-                any::<[u8; 16]>(),
-                prop::collection::vec(arb_file_meta(), 0..8)
-            )
-                .prop_map(|(u, files)| Control::Offer {
+            Just(Control::SasConfirmed),
+            (any::<[u8; 16]>(), any::<u32>(), any::<u64>()).prop_map(
+                |(u, file_count, total_bytes)| Control::Offer {
                     transfer_id: Uuid::from_bytes(u),
-                    files,
-                }),
-            prop::collection::vec((any::<u32>(), any::<u64>()), 0..8)
-                .prop_map(|offsets| Control::Accept { offsets }),
+                    file_count,
+                    total_bytes,
+                }
+            ),
+            prop::collection::vec(arb_file_meta(), 0..8)
+                .prop_map(|files| Control::OfferFiles { files }),
+            (
+                prop::collection::vec((any::<u32>(), any::<u64>()), 0..8),
+                prop::collection::vec(any::<u32>(), 0..8)
+            )
+                .prop_map(|(offsets, done)| Control::Accept { offsets, done }),
             prop_oneof![
                 Just(RejectReason::Declined),
                 Just(RejectReason::InsufficientStorage),
@@ -166,12 +171,14 @@ mod tests {
             (any::<u32>(), any::<[u8; 32]>())
                 .prop_map(|(file_id, blake3)| Control::FileDone { file_id, blake3 }),
             Just(Control::Complete),
+            Just(Control::Received),
             prop_oneof![
                 Just(CancelReason::UserCancelled),
                 Just(CancelReason::IoError),
                 Just(CancelReason::HashMismatch),
                 Just(CancelReason::ProtocolError),
                 Just(CancelReason::SasMismatch),
+                Just(CancelReason::Busy),
             ]
             .prop_map(|reason| Control::Cancel { reason }),
         ]

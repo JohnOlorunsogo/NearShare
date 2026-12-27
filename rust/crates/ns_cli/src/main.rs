@@ -7,7 +7,10 @@ use std::time::Duration;
 use tracing::info;
 
 #[derive(Parser)]
-#[command(name = "ns_cli", about = "Headless Near Share peer for testing and CLI transfers")]
+#[command(
+    name = "ns_cli",
+    about = "Headless Near Share peer for testing and CLI transfers"
+)]
 struct Cli {
     /// Device display name advertised over mDNS.
     #[arg(long, default_value = "NearShare CLI")]
@@ -147,6 +150,9 @@ async fn main() -> Result<()> {
                             }
                             EngineEvent::TransferFinished { transfer_id, status, error } => {
                                 println!("[DONE] {transfer_id}: {status:?} (err: {error:?})");
+                            }
+                            EngineEvent::TransferStarted { transfer_id, peer_name, .. } => {
+                                println!("[START] {transfer_id} with '{peer_name}'");
                             }
                             EngineEvent::PeerLost(id) => {
                                 info!(%id, "peer lost");

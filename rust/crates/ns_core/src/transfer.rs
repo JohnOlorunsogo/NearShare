@@ -1,22 +1,22 @@
 use crate::error::{EngineError, Result};
 use crate::identity::DeviceId;
-use crate::store::{
-    Store, TransferDirection, TransferFileRecord, TransferRecord, TransferStatus,
-};
+use crate::offer::{send_offer, validate_offer};
+use crate::store::{Store, TransferDirection, TransferFileRecord, TransferRecord, TransferStatus};
 use crate::transport::{recv_control, send_control};
 use ns_proto::{
     CancelReason, Control, DATA_STREAM_HEADER_LEN, DataStreamHeader, FileMeta, RejectReason,
     decode_data_header, encode_data_header, sanitize_filename, sanitize_relative_path,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::fs::{File, OpenOptions};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, SeekFrom};
-use tokio::sync::{Mutex, Notify, Semaphore};
-use tracing::{debug, warn};
+use tokio::sync::{Mutex, Notify, Semaphore, mpsc, oneshot};
+use tokio::task::{JoinHandle, JoinSet};
+use tracing::debug;
 use uuid::Uuid;
 
 /// Read/write streaming buffer size (256 KiB).
@@ -29,6 +29,13 @@ const CHECKPOINT_INTERVAL_BYTES: u64 = 8 * 1024 * 1024;
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
 /// 15% duty-cycle pacing delay inserted per chunk when thermal throttling (> 42°C) is active.
 const THERMAL_PACING_DELAY: Duration = Duration::from_millis(3);
+
+/// Time allowed for the other side to read a last message before disconnecting.
+const FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
+/// Time allowed for the sender to disconnect after hearing that all went well.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Time allowed for the reason to arrive after the other side stopped a stream.
+const REASON_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Progress snapshot emitted periodically during an active transfer.
 #[derive(Debug, Clone)]
@@ -241,36 +248,143 @@ async fn collect_dir_recursive(
     Ok(())
 }
 
-/// Run the sender side of a file batch after `Hello` and (optional) SAS have completed.
-#[allow(clippy::too_many_arguments)]
-pub async fn run_sender<F>(
-    conn: quinn::Connection,
-    mut ctrl_send: quinn::SendStream,
-    mut ctrl_recv: quinn::RecvStream,
+/// Receives progress snapshots.
+pub type ProgressSink = Arc<dyn Fn(ProgressUpdate) + Send + Sync>;
+
+/// A background task that ends when this is dropped, on every way out.
+struct BackgroundTask(JoinHandle<()>);
+
+impl BackgroundTask {
+    fn spawn(task: impl Future<Output = ()> + Send + 'static) -> Self {
+        Self(tokio::spawn(task))
+    }
+
+    /// End the task and wait until it is gone.
+    async fn stop(mut self) {
+        self.0.abort();
+        let _ = (&mut self.0).await;
+    }
+}
+
+impl Drop for BackgroundTask {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Counters shared by the tasks of one transfer.
+struct Progress {
     transfer_id: Uuid,
-    peer_id: DeviceId,
-    peer_name: String,
+    total_bytes: u64,
+    total_files: u32,
+    /// Bytes that were already there from an earlier attempt.
+    initial_bytes: u64,
+    bytes_done: AtomicU64,
+    files_done: AtomicU32,
+    started: Instant,
+    sink: ProgressSink,
+}
+
+impl Progress {
+    fn emit(&self) {
+        let bytes_done = self.bytes_done.load(Ordering::Relaxed);
+        let elapsed = self.started.elapsed().as_secs_f64().max(0.001);
+        let new_bytes = bytes_done.saturating_sub(self.initial_bytes);
+        (self.sink)(ProgressUpdate {
+            transfer_id: self.transfer_id,
+            bytes_done,
+            total_bytes: self.total_bytes,
+            files_done: self.files_done.load(Ordering::Relaxed),
+            total_files: self.total_files,
+            speed_bps: (new_bytes as f64 / elapsed) as u64,
+        });
+    }
+
+    /// Report regularly until the returned task is dropped.
+    fn report(self: &Arc<Self>) -> BackgroundTask {
+        let progress = self.clone();
+        BackgroundTask::spawn(async move {
+            let mut interval = tokio::time::interval(PROGRESS_THROTTLE);
+            loop {
+                interval.tick().await;
+                progress.emit();
+            }
+        })
+    }
+}
+
+/// What both directions of a transfer need.
+pub struct TransferContext {
+    pub conn: quinn::Connection,
+    pub ctrl_send: quinn::SendStream,
+    pub ctrl_recv: quinn::RecvStream,
+    pub transfer_id: Uuid,
+    pub peer_id: DeviceId,
+    pub peer_name: String,
+    pub store: Store,
+    pub cancel: CancelToken,
+    pub thermal_throttled: Arc<AtomicBool>,
+    pub on_progress: ProgressSink,
+}
+
+/// Send a last message and give the other side time to read it, since dropping
+/// the connection discards whatever has not arrived.
+pub(crate) async fn send_last(send: &mut quinn::SendStream, msg: &Control) {
+    if send_control(send, msg).await.is_ok() {
+        let _ = send.finish();
+        let _ = tokio::time::timeout(FLUSH_TIMEOUT, send.stopped()).await;
+    }
+}
+
+/// The reason to give the other side for an error that happened here, or
+/// `None` if it already knows or can no longer be told.
+fn reason_for(err: &EngineError) -> Option<CancelReason> {
+    match err {
+        EngineError::Cancelled(_) => Some(CancelReason::UserCancelled),
+        EngineError::HashMismatch { .. } => Some(CancelReason::HashMismatch),
+        EngineError::Io(_) | EngineError::Database(_) => Some(CancelReason::IoError),
+        EngineError::Protocol(_) | EngineError::Codec(_) => Some(CancelReason::ProtocolError),
+        _ => None,
+    }
+}
+
+/// How the receiver says a transfer ended.
+enum Verdict {
+    Received,
+    Stopped(CancelReason),
+    Lost,
+}
+
+/// Run the sender side of a file batch after `Hello` and (optional) SAS have completed.
+/// Succeeds only once the receiver has confirmed that every file was saved.
+pub async fn run_sender(
+    ctx: TransferContext,
     files: Vec<(FileMeta, ResolvedSendFile)>,
-    store: Store,
-    cancel: CancelToken,
-    thermal_throttled: Arc<AtomicBool>,
-    on_progress: F,
-) -> Result<()>
-where
-    F: Fn(ProgressUpdate) + Send + Sync + 'static,
-{
-    let total_bytes: u64 = files.iter().map(|(m, _)| m.size).sum();
-    let total_files = files.len() as u32;
+) -> Result<()> {
+    let TransferContext {
+        conn,
+        mut ctrl_send,
+        mut ctrl_recv,
+        transfer_id,
+        peer_id,
+        peer_name,
+        store,
+        cancel,
+        thermal_throttled,
+        on_progress,
+    } = ctx;
     let metas: Vec<FileMeta> = files.iter().map(|(m, _)| m.clone()).collect();
+    let total_bytes = validate_offer(&metas)?;
 
     // Persist outgoing transfer record (Pending -> InProgress after Accept).
-    let record = TransferRecord {
+    let earlier = store.get_transfer(transfer_id)?;
+    store.create_transfer(&TransferRecord {
         id: transfer_id,
-        peer_id: peer_id.clone(),
-        peer_name: peer_name.clone(),
+        peer_id,
+        peer_name,
         direction: TransferDirection::Send,
         status: TransferStatus::Pending,
-        created_at: unix_now(),
+        created_at: earlier.map_or_else(unix_now, |e| e.created_at),
         finished_at: None,
         total_bytes,
         files: files
@@ -286,131 +400,127 @@ where
                 status: TransferStatus::Pending,
             })
             .collect(),
-    };
-    store.create_transfer(&record)?;
+    })?;
 
-    send_control(
-        &mut ctrl_send,
-        &Control::Offer {
-            transfer_id,
-            files: metas,
-        },
-    )
-    .await?;
+    send_offer(&mut ctrl_send, transfer_id, &metas).await?;
 
     // Wait for Accept / Reject / Cancel from receiver.
-    let offsets_map: HashMap<u32, u64> = tokio::select! {
+    let answer = tokio::select! {
         _ = cancel.cancelled() => {
-            let _ = send_control(&mut ctrl_send, &Control::Cancel { reason: CancelReason::UserCancelled }).await;
-            store.update_transfer_status(transfer_id, TransferStatus::Cancelled, Some(unix_now()))?;
-            return Err(EngineError::Cancelled(CancelReason::UserCancelled));
+            let reason = CancelReason::UserCancelled;
+            send_last(&mut ctrl_send, &Control::Cancel { reason }).await;
+            return Err(EngineError::Cancelled(reason));
         }
-        msg = recv_control(&mut ctrl_recv) => {
-            match msg? {
-                Control::Accept { offsets } => offsets.into_iter().collect(),
-                Control::Reject { reason } => {
-                    store.update_transfer_status(transfer_id, TransferStatus::Rejected, Some(unix_now()))?;
-                    return Err(EngineError::Rejected(reason));
-                }
-                Control::Cancel { reason } => {
-                    store.update_transfer_status(transfer_id, TransferStatus::Cancelled, Some(unix_now()))?;
-                    return Err(EngineError::Cancelled(reason));
-                }
-                other => {
-                    return Err(EngineError::Protocol(format!("expected Accept/Reject, got {other:?}")));
-                }
-            }
+        msg = recv_control(&mut ctrl_recv) => msg?,
+    };
+    let (offsets, done): (HashMap<u32, u64>, HashSet<u32>) = match answer {
+        Control::Accept { offsets, done } => {
+            (offsets.into_iter().collect(), done.into_iter().collect())
+        }
+        Control::Reject { reason } => return Err(EngineError::Rejected(reason)),
+        Control::Cancel { reason } => return Err(EngineError::from_peer(reason)),
+        other => {
+            return Err(EngineError::Protocol(format!(
+                "expected Accept/Reject, got {other:?}"
+            )));
         }
     };
-
+    if let Some(m) = metas
+        .iter()
+        .find(|m| offsets.get(&m.id).is_some_and(|o| *o > m.size))
+    {
+        return Err(EngineError::Protocol(format!(
+            "resume offset exceeds the size of {}",
+            m.name
+        )));
+    }
     store.update_transfer_status(transfer_id, TransferStatus::InProgress, None)?;
 
-    // Account for already-resumed bytes in initial progress.
-    let initial_done: u64 = files
-        .iter()
-        .map(|(m, _)| offsets_map.get(&m.id).copied().unwrap_or(0).min(m.size))
-        .sum();
-    let bytes_done = Arc::new(AtomicU64::new(initial_done));
-    let files_done = Arc::new(AtomicU32::new(0));
-    let start_time = Instant::now();
-    let on_progress = Arc::new(on_progress);
+    let already = |m: &FileMeta| {
+        if done.contains(&m.id) {
+            m.size
+        } else {
+            offsets.get(&m.id).copied().unwrap_or(0)
+        }
+    };
+    let initial_bytes = metas.iter().map(already).sum();
+    let progress = Arc::new(Progress {
+        transfer_id,
+        total_bytes,
+        total_files: metas.len() as u32,
+        initial_bytes,
+        bytes_done: AtomicU64::new(initial_bytes),
+        files_done: AtomicU32::new(0),
+        started: Instant::now(),
+        sink: on_progress,
+    });
+    let reporter = progress.report();
 
-    // Background progress ticker.
-    let progress_cancel = cancel.clone();
-    let progress_done = Arc::new(AtomicBool::new(false));
-    let progress_task = {
-        let bytes_done = bytes_done.clone();
-        let files_done = files_done.clone();
-        let on_progress = on_progress.clone();
-        let progress_done = progress_done.clone();
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(PROGRESS_THROTTLE);
-            while !progress_done.load(Ordering::Relaxed) && !progress_cancel.is_cancelled() {
-                interval.tick().await;
-                let done = bytes_done.load(Ordering::Relaxed);
-                let elapsed = start_time.elapsed().as_secs_f64().max(0.001);
-                let transferred_this_session = done.saturating_sub(initial_done);
-                let speed_bps = (transferred_this_session as f64 / elapsed) as u64;
-                on_progress(ProgressUpdate {
-                    transfer_id,
-                    bytes_done: done,
-                    total_bytes,
-                    files_done: files_done.load(Ordering::Relaxed),
-                    total_files,
-                    speed_bps,
-                });
-            }
+    // Ends the remaining files after a cancel on either side or a failed file.
+    let stop = CancelToken::default();
+    let _cancel_watch = {
+        let (cancel, stop) = (cancel.clone(), stop.clone());
+        BackgroundTask::spawn(async move {
+            cancel.cancelled().await;
+            stop.cancel();
         })
     };
-
-    // Listen for remote Cancel while streaming.
-    let remote_cancel = cancel.clone();
-    let remote_cancel_reason: Arc<Mutex<Option<CancelReason>>> = Arc::new(Mutex::new(None));
-    let cancel_watch = {
-        let remote_cancel_reason = remote_cancel_reason.clone();
-        tokio::spawn(async move {
-            while let Ok(msg) = recv_control(&mut ctrl_recv).await {
-                if let Control::Cancel { reason } = msg {
-                    *remote_cancel_reason.lock().await = Some(reason);
-                    remote_cancel.cancel();
-                    break;
+    let (verdict_tx, mut verdict_rx) = oneshot::channel();
+    let _verdict_watch = {
+        let stop = stop.clone();
+        BackgroundTask::spawn(async move {
+            let verdict = loop {
+                match recv_control(&mut ctrl_recv).await {
+                    Ok(Control::Received) => break Verdict::Received,
+                    Ok(Control::Cancel { reason }) => break Verdict::Stopped(reason),
+                    Ok(other) => debug!(?other, "unexpected control frame while sending"),
+                    Err(_) => break Verdict::Lost,
                 }
+            };
+            if !matches!(verdict, Verdict::Received) {
+                stop.cancel();
             }
+            let _ = verdict_tx.send(verdict);
         })
     };
 
     let ctrl_send = Arc::new(Mutex::new(ctrl_send));
+    let first_err = Arc::new(Mutex::new(None::<EngineError>));
     let sem = Arc::new(Semaphore::new(MAX_PARALLEL_FILES));
-    let mut handles = Vec::with_capacity(files.len());
+    let mut sending = JoinSet::new();
 
     for (meta, source) in files {
-        let offset = offsets_map.get(&meta.id).copied().unwrap_or(0).min(meta.size);
-        let permit = sem.clone().acquire_owned().await.expect("semaphore open");
-        let conn = conn.clone();
-        let ctrl_send = ctrl_send.clone();
-        let store = store.clone();
-        let cancel = cancel.clone();
-        let bytes_done = bytes_done.clone();
-        let files_done = files_done.clone();
-        let thermal_throttled = thermal_throttled.clone();
-
-        handles.push(tokio::spawn(async move {
-            let _permit = permit;
-            let res = send_single_file(
-                &conn,
-                &ctrl_send,
+        if done.contains(&meta.id) {
+            progress.files_done.fetch_add(1, Ordering::Relaxed);
+            store.update_file_progress(
                 transfer_id,
-                &meta,
-                source,
-                offset,
-                &bytes_done,
-                &cancel,
-                &thermal_throttled,
-            )
-            .await;
-            match res {
+                meta.id,
+                meta.size,
+                TransferStatus::Completed,
+                None,
+            )?;
+            continue;
+        }
+        let offset = offsets.get(&meta.id).copied().unwrap_or(0);
+        let permit = tokio::select! {
+            _ = stop.cancelled() => break,
+            permit = sem.clone().acquire_owned() => permit.expect("semaphore open"),
+        };
+        let sender = FileSender {
+            conn: conn.clone(),
+            ctrl_send: ctrl_send.clone(),
+            progress: progress.clone(),
+            stop: stop.clone(),
+            thermal_throttled: thermal_throttled.clone(),
+        };
+        let store = store.clone();
+        let first_err = first_err.clone();
+        sending.spawn(async move {
+            let _permit = permit;
+            let mut file_done = offset;
+            match sender.send(&meta, source, &mut file_done).await {
                 Ok(hash) => {
-                    files_done.fetch_add(1, Ordering::Relaxed);
+                    sender.progress.files_done.fetch_add(1, Ordering::Relaxed);
                     let _ = store.update_file_progress(
                         transfer_id,
                         meta.id,
@@ -418,513 +528,682 @@ where
                         TransferStatus::Completed,
                         Some(hash),
                     );
-                    Ok(())
                 }
                 Err(e) => {
+                    first_err.lock().await.get_or_insert(e);
+                    sender.stop.cancel();
                     let _ = store.update_file_progress(
                         transfer_id,
                         meta.id,
-                        bytes_done.load(Ordering::Relaxed).min(meta.size),
+                        file_done,
                         TransferStatus::Failed,
                         None,
                     );
-                    Err(e)
                 }
             }
-        }));
+        });
     }
+    while let Some(joined) = sending.join_next().await {
+        if let Err(e) = joined {
+            let err = EngineError::Transport(format!("send task join: {e}"));
+            first_err.lock().await.get_or_insert(err);
+            stop.cancel();
+        }
+    }
+    let mut ctrl_send = ctrl_send.lock().await;
+    let failure = first_err.lock().await.take();
 
-    let mut first_err: Option<EngineError> = None;
-    for h in handles {
-        match h.await {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                if first_err.is_none() {
-                    first_err = Some(e);
-                }
-            }
-            Err(e) => {
-                if first_err.is_none() {
-                    first_err = Some(EngineError::Transport(format!("send task join: {e}")));
-                }
+    let outcome = if cancel.is_cancelled() {
+        Err(EngineError::Cancelled(CancelReason::UserCancelled))
+    } else if stop.is_cancelled() {
+        // A stream that broke is usually the other side stopping, and its
+        // reason says more than the broken stream does.
+        let local = failure.as_ref().is_some_and(|e| reason_for(e).is_some());
+        let wait = if local {
+            Duration::ZERO
+        } else {
+            REASON_TIMEOUT
+        };
+        match tokio::time::timeout(wait, &mut verdict_rx).await {
+            Ok(Ok(Verdict::Stopped(reason))) => Err(EngineError::from_peer(reason)),
+            _ if local => Err(failure.expect("checked above")),
+            _ => Err(EngineError::Transport(
+                "connection to the receiver was lost".into(),
+            )),
+        }
+    } else {
+        send_control(&mut ctrl_send, &Control::Complete).await?;
+        tokio::select! {
+            _ = cancel.cancelled() => Err(EngineError::Cancelled(CancelReason::UserCancelled)),
+            verdict = &mut verdict_rx => match verdict {
+                Ok(Verdict::Received) => Ok(()),
+                Ok(Verdict::Stopped(reason)) => Err(EngineError::from_peer(reason)),
+                _ => Err(EngineError::Transport(
+                    "connection lost before the receiver confirmed the files".into(),
+                )),
+            },
+        }
+    };
+
+    reporter.stop().await;
+    match &outcome {
+        Ok(()) => {
+            progress.emit();
+            store.update_transfer_status(
+                transfer_id,
+                TransferStatus::Completed,
+                Some(unix_now()),
+            )?;
+            conn.close(0u32.into(), b"complete");
+        }
+        Err(e) => {
+            if let Some(reason) = reason_for(e) {
+                send_last(&mut ctrl_send, &Control::Cancel { reason }).await;
             }
         }
     }
-
-    progress_done.store(true, Ordering::Relaxed);
-    progress_task.abort();
-    cancel_watch.abort();
-
-    if let Some(reason) = *remote_cancel_reason.lock().await {
-        store.update_transfer_status(transfer_id, TransferStatus::Cancelled, Some(unix_now()))?;
-        return Err(EngineError::Cancelled(reason));
-    }
-
-    if cancel.is_cancelled() {
-        let mut guard = ctrl_send.lock().await;
-        let _ = send_control(
-            &mut guard,
-            &Control::Cancel {
-                reason: CancelReason::UserCancelled,
-            },
-        )
-        .await;
-        store.update_transfer_status(transfer_id, TransferStatus::Cancelled, Some(unix_now()))?;
-        return Err(EngineError::Cancelled(CancelReason::UserCancelled));
-    }
-
-    if let Some(err) = first_err {
-        store.update_transfer_status(transfer_id, TransferStatus::Failed, Some(unix_now()))?;
-        return Err(err);
-    }
-
-    // All files sent + FileDone emitted; send Complete and finish control stream.
-    {
-        let mut guard = ctrl_send.lock().await;
-        send_control(&mut guard, &Control::Complete).await?;
-        let _ = guard.finish();
-    }
-
-    // Final 100% progress emit.
-    let elapsed = start_time.elapsed().as_secs_f64().max(0.001);
-    let speed_bps = (total_bytes.saturating_sub(initial_done) as f64 / elapsed) as u64;
-    on_progress(ProgressUpdate {
-        transfer_id,
-        bytes_done: total_bytes,
-        total_bytes,
-        files_done: total_files,
-        total_files,
-        speed_bps,
-    });
-
-    store.update_transfer_status(transfer_id, TransferStatus::Completed, Some(unix_now()))?;
-    // Allow peer to finish reading Complete before connection drops.
-    let _ = tokio::time::timeout(Duration::from_secs(2), conn.closed()).await;
-    Ok(())
+    outcome
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn send_single_file(
-    conn: &quinn::Connection,
-    ctrl_send: &Arc<Mutex<quinn::SendStream>>,
-    _transfer_id: Uuid,
-    meta: &FileMeta,
-    source: ResolvedSendFile,
-    offset: u64,
-    total_bytes_done: &Arc<AtomicU64>,
-    cancel: &CancelToken,
-    thermal_throttled: &Arc<AtomicBool>,
-) -> Result<[u8; 32]> {
-    let mut file = source.open_async().await?;
-    let mut hasher = blake3::Hasher::new();
-    let mut buf = vec![0u8; IO_BUF_SIZE];
+/// Everything needed to send one file of a batch.
+struct FileSender {
+    conn: quinn::Connection,
+    ctrl_send: Arc<Mutex<quinn::SendStream>>,
+    progress: Arc<Progress>,
+    stop: CancelToken,
+    thermal_throttled: Arc<AtomicBool>,
+}
 
-    // If resuming from offset > 0, hash the prefix [0..offset] locally so FileDone
-    // carries the authentic full-file BLAKE3 digest.
-    if offset > 0 {
-        let mut remaining = offset;
-        while remaining > 0 {
-            if cancel.is_cancelled() {
-                return Err(EngineError::Cancelled(CancelReason::UserCancelled));
+impl FileSender {
+    /// Send `source` from `done` onwards, moving `done` along.
+    async fn send(
+        &self,
+        meta: &FileMeta,
+        source: ResolvedSendFile,
+        done: &mut u64,
+    ) -> Result<[u8; 32]> {
+        let mut file = source.open_async().await?;
+        let mut hasher = blake3::Hasher::new();
+        let mut buf = vec![0u8; IO_BUF_SIZE];
+
+        // Hash what the receiver already has, so that `FileDone` carries the
+        // digest of the whole file.
+        let offset = *done;
+        let mut hashed = 0;
+        while hashed < offset {
+            if self.stop.is_cancelled() {
+                return Err(stopped());
             }
-            let to_read = (remaining as usize).min(buf.len());
-            let n = file.read(&mut buf[..to_read]).await?;
-            if n == 0 {
-                return Err(EngineError::Protocol(format!(
-                    "resume offset {offset} exceeds file length for {}",
-                    meta.name
-                )));
-            }
-            hasher.update(&buf[..n]);
-            remaining -= n as u64;
+            hashed += read_part(&mut file, &mut buf, offset - hashed, meta, &mut hasher).await?;
         }
-    }
 
-    let mut uni = conn
-        .open_uni()
-        .await
-        .map_err(|e| EngineError::Transport(format!("open uni stream: {e}")))?;
-    let hdr = encode_data_header(DataStreamHeader {
-        file_id: meta.id,
-        offset,
-    });
-    uni.write_all(&hdr)
-        .await
-        .map_err(|e| EngineError::Transport(format!("write data header: {e}")))?;
-
-    loop {
-        if cancel.is_cancelled() {
+        let mut uni = tokio::select! {
+            _ = self.stop.cancelled() => return Err(stopped()),
+            uni = self.conn.open_uni() => {
+                uni.map_err(|e| EngineError::Transport(format!("open uni stream: {e}")))?
+            }
+        };
+        let streamed = tokio::select! {
+            _ = self.stop.cancelled() => Err(stopped()),
+            res = self.stream(meta, &mut file, &mut uni, &mut buf, &mut hasher, done) => res,
+        };
+        if let Err(e) = streamed {
+            // Dropping the stream would end it as if the file were complete.
             let _ = uni.reset(1u32.into());
-            return Err(EngineError::Cancelled(CancelReason::UserCancelled));
+            return Err(e);
         }
-        let n = file.read(&mut buf).await?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-        uni.write_all(&buf[..n])
-            .await
-            .map_err(|e| EngineError::Transport(format!("write data chunk: {e}")))?;
-        total_bytes_done.fetch_add(n as u64, Ordering::Relaxed);
-        if thermal_throttled.load(Ordering::Relaxed) {
-            tokio::time::sleep(THERMAL_PACING_DELAY).await;
-        }
-    }
 
-    uni.finish()
-        .map_err(|e| EngineError::Transport(format!("finish uni stream: {e}")))?;
-    let _ = uni.stopped().await;
-
-    let digest: [u8; 32] = *hasher.finalize().as_bytes();
-    let mut guard = ctrl_send.lock().await;
-    send_control(
-        &mut guard,
-        &Control::FileDone {
+        let digest = *hasher.finalize().as_bytes();
+        let msg = Control::FileDone {
             file_id: meta.id,
             blake3: digest,
-        },
-    )
-    .await?;
-    Ok(digest)
-}
+        };
+        send_control(&mut *self.ctrl_send.lock().await, &msg).await?;
+        Ok(digest)
+    }
 
-/// Internal state for a single file being received.
-struct RecvFileState {
-    meta: FileMeta,
-    part_path: PathBuf,
-    final_path: PathBuf,
-    expected_offset: u64,
-    computed_hash: Mutex<Option<[u8; 32]>>,
-    error: Mutex<Option<String>>,
-    done_notify: Notify,
-}
-
-/// Run the receiver side of a file batch after `Offer` has been accepted by the user.
-#[allow(clippy::too_many_arguments)]
-pub async fn run_receiver<F>(
-    conn: quinn::Connection,
-    mut ctrl_send: quinn::SendStream,
-    mut ctrl_recv: quinn::RecvStream,
-    transfer_id: Uuid,
-    peer_id: DeviceId,
-    peer_name: String,
-    files: Vec<FileMeta>,
-    download_dir: PathBuf,
-    store: Store,
-    cancel: CancelToken,
-    thermal_throttled: Arc<AtomicBool>,
-    on_progress: F,
-) -> Result<()>
-where
-    F: Fn(ProgressUpdate) + Send + Sync + 'static,
-{
-    tokio::fs::create_dir_all(&download_dir).await?;
-
-    // Check available disk space before accepting.
-    let total_bytes: u64 = files.iter().map(|f| f.size).sum();
-    if let Ok(avail) = fs4::available_space(&download_dir)
-        && avail < total_bytes {
-            let _ = send_control(
-                &mut ctrl_send,
-                &Control::Reject {
-                    reason: RejectReason::InsufficientStorage,
-                },
-            )
-            .await;
-            return Err(EngineError::InsufficientStorage {
-                needed: total_bytes,
-                available: avail,
-            });
-        }
-
-    // Determine resume offsets from any existing `.nspart` files for this transfer_id.
-    let existing = store.get_transfer(transfer_id)?;
-    let mut offsets: Vec<(u32, u64)> = Vec::with_capacity(files.len());
-    let mut file_states: HashMap<u32, Arc<RecvFileState>> = HashMap::new();
-    let mut db_files: Vec<TransferFileRecord> = Vec::with_capacity(files.len());
-    let mut initial_done: u64 = 0;
-
-    for meta in &files {
-        let (target_dir, safe_name, display_name) = if let Some(ref rel) = meta.rel_path {
-            let segments = sanitize_relative_path(rel);
-            let leaf = segments.last().cloned().unwrap_or_else(|| "unnamed".into());
-            let mut sub_dir = download_dir.clone();
-            for seg in &segments[..segments.len().saturating_sub(1)] {
-                sub_dir.push(seg);
+    async fn stream(
+        &self,
+        meta: &FileMeta,
+        file: &mut File,
+        uni: &mut quinn::SendStream,
+        buf: &mut [u8],
+        hasher: &mut blake3::Hasher,
+        done: &mut u64,
+    ) -> Result<()> {
+        let hdr = encode_data_header(DataStreamHeader {
+            file_id: meta.id,
+            offset: *done,
+        });
+        uni.write_all(&hdr)
+            .await
+            .map_err(|e| EngineError::Transport(format!("write data header: {e}")))?;
+        while *done < meta.size {
+            let n = read_part(file, buf, meta.size - *done, meta, hasher).await?;
+            uni.write_all(&buf[..n as usize])
+                .await
+                .map_err(|e| EngineError::Transport(format!("write data chunk: {e}")))?;
+            *done += n;
+            self.progress.bytes_done.fetch_add(n, Ordering::Relaxed);
+            if self.thermal_throttled.load(Ordering::Relaxed) {
+                tokio::time::sleep(THERMAL_PACING_DELAY).await;
             }
-            tokio::fs::create_dir_all(&sub_dir).await?;
-            (sub_dir, leaf, segments.join("/"))
+        }
+        uni.finish()
+            .map_err(|e| EngineError::Transport(format!("finish uni stream: {e}")))?;
+        match uni.stopped().await {
+            Ok(None) => Ok(()),
+            Ok(Some(_)) => Err(EngineError::Transport(
+                "the receiver stopped reading".into(),
+            )),
+            Err(e) => Err(EngineError::Transport(format!("finish uni stream: {e}"))),
+        }
+    }
+}
+
+/// Reported by files that end because another one failed or a user cancelled.
+fn stopped() -> EngineError {
+    EngineError::Transport("stopped with the rest of the transfer".into())
+}
+
+/// Read and hash up to `left` bytes of a file that must still have them.
+async fn read_part(
+    file: &mut File,
+    buf: &mut [u8],
+    left: u64,
+    meta: &FileMeta,
+    hasher: &mut blake3::Hasher,
+) -> Result<u64> {
+    let want = usize::try_from(left).unwrap_or(usize::MAX).min(buf.len());
+    let n = file.read(&mut buf[..want]).await?;
+    if n == 0 {
+        return Err(EngineError::Io(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            format!("file changed while sending: {}", meta.name),
+        )));
+    }
+    hasher.update(&buf[..n]);
+    Ok(n as u64)
+}
+
+/// A file being received.
+struct RecvFile {
+    meta: FileMeta,
+    dir: PathBuf,
+    safe_name: String,
+    part_path: PathBuf,
+    offset: u64,
+    /// Whether a stream for this file has arrived.
+    started: AtomicBool,
+    /// Digest of the received data, or why it could not be received.
+    outcome: Mutex<Option<std::result::Result<[u8; 32], String>>>,
+    finished: Notify,
+}
+
+/// What is already here, and what is still needed, for an offer.
+struct ReceivePlan {
+    files: HashMap<u32, Arc<RecvFile>>,
+    records: Vec<TransferFileRecord>,
+    offsets: Vec<(u32, u64)>,
+    done: Vec<u32>,
+    initial_bytes: u64,
+    created_at: i64,
+}
+
+/// Work out what an earlier attempt at this transfer left behind.
+async fn plan_receive(
+    transfer_id: Uuid,
+    files: Vec<FileMeta>,
+    download_dir: &Path,
+    store: &Store,
+) -> Result<ReceivePlan> {
+    let earlier = store.get_transfer(transfer_id)?;
+    let created_at = earlier.as_ref().map_or_else(unix_now, |e| e.created_at);
+    let earlier: HashMap<u32, TransferFileRecord> = earlier
+        .into_iter()
+        .flat_map(|t| t.files)
+        .map(|f| (f.file_id, f))
+        .collect();
+    let mut plan = ReceivePlan {
+        files: HashMap::with_capacity(files.len()),
+        records: Vec::with_capacity(files.len()),
+        offsets: Vec::new(),
+        done: Vec::new(),
+        initial_bytes: 0,
+        created_at,
+    };
+
+    for meta in files {
+        let (dir, safe_name, display_name) = if let Some(ref rel) = meta.rel_path {
+            let segments = sanitize_relative_path(rel);
+            let (leaf, folders) = match segments.split_last() {
+                Some((leaf, folders)) => (leaf.clone(), folders),
+                None => ("unnamed".into(), &[][..]),
+            };
+            let dir = folders
+                .iter()
+                .fold(download_dir.to_path_buf(), |d, s| d.join(s));
+            (dir, leaf, segments.join("/"))
         } else {
             let safe = sanitize_filename(&meta.name);
-            (download_dir.clone(), safe.clone(), safe)
+            (download_dir.to_path_buf(), safe.clone(), safe)
         };
-
-        let part_path = part_path(&target_dir, transfer_id, meta.id, &safe_name);
-        let final_path = unique_destination_path(&target_dir, &safe_name);
-
-        let resume_offset = if let Some(ref prev) = existing {
-            let prev_file = prev.files.iter().find(|f| f.file_id == meta.id);
-            if prev_file.is_some() && part_path.exists() {
-                tokio::fs::metadata(&part_path)
-                    .await
-                    .map(|m| m.len().min(meta.size))
-                    .unwrap_or(0)
-            } else {
-                0
-            }
-        } else {
-            0
-        };
-
-        initial_done += resume_offset;
-        offsets.push((meta.id, resume_offset));
-
-        db_files.push(TransferFileRecord {
+        let part_path = part_path(&dir, transfer_id, meta.id, &safe_name);
+        let mut record = TransferFileRecord {
             transfer_id,
             file_id: meta.id,
             name: display_name,
             size: meta.size,
-            path: final_path.to_string_lossy().into_owned(),
-            bytes_done: resume_offset,
+            // Only the folder is certain until the file is saved.
+            path: dir.join(&safe_name).to_string_lossy().into_owned(),
+            bytes_done: 0,
             blake3: None,
             status: TransferStatus::InProgress,
-        });
+        };
 
-        file_states.insert(
+        // File IDs only mean the same file if the sender still has the same
+        // files, so check the rest too.
+        let earlier = earlier
+            .get(&meta.id)
+            .filter(|f| f.name == record.name && f.size == record.size);
+        if let Some(saved) = earlier.filter(|f| f.status == TransferStatus::Completed)
+            && file_len(Path::new(&saved.path)).await == Some(meta.size)
+        {
+            plan.initial_bytes += meta.size;
+            plan.done.push(meta.id);
+            plan.records.push(saved.clone());
+            continue;
+        }
+        let offset = match earlier {
+            Some(_) => file_len(&part_path)
+                .await
+                .filter(|len| *len <= meta.size)
+                .unwrap_or(0),
+            None => 0,
+        };
+        if offset > 0 {
+            plan.initial_bytes += offset;
+            plan.offsets.push((meta.id, offset));
+            record.bytes_done = offset;
+        }
+        plan.records.push(record);
+        plan.files.insert(
             meta.id,
-            Arc::new(RecvFileState {
-                meta: meta.clone(),
+            Arc::new(RecvFile {
+                meta,
+                dir,
+                safe_name,
                 part_path,
-                final_path,
-                expected_offset: resume_offset,
-                computed_hash: Mutex::new(None),
-                error: Mutex::new(None),
-                done_notify: Notify::new(),
+                offset,
+                started: AtomicBool::new(false),
+                outcome: Mutex::new(None),
+                finished: Notify::new(),
             }),
         );
     }
+    Ok(plan)
+}
 
-    let record = TransferRecord {
+async fn file_len(path: &Path) -> Option<u64> {
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    meta.is_file().then_some(meta.len())
+}
+
+/// Run the receiver side of a file batch after `Offer` has been accepted by the user.
+/// `files` must have passed [`validate_offer`].
+pub async fn run_receiver(
+    ctx: TransferContext,
+    files: Vec<FileMeta>,
+    download_dir: PathBuf,
+) -> Result<()> {
+    let TransferContext {
+        conn,
+        mut ctrl_send,
+        mut ctrl_recv,
+        transfer_id,
+        peer_id,
+        peer_name,
+        store,
+        cancel,
+        thermal_throttled,
+        on_progress,
+    } = ctx;
+    let total_bytes = validate_offer(&files)?;
+    let total_files = files.len() as u32;
+    let plan = plan_receive(transfer_id, files, &download_dir, &store).await?;
+    store.create_transfer(&TransferRecord {
         id: transfer_id,
         peer_id,
         peer_name,
         direction: TransferDirection::Receive,
         status: TransferStatus::InProgress,
-        created_at: existing.map(|e| e.created_at).unwrap_or_else(unix_now),
+        created_at: plan.created_at,
         finished_at: None,
         total_bytes,
-        files: db_files,
+        files: plan.records,
+    })?;
+
+    tokio::fs::create_dir_all(&download_dir).await?;
+    let needed = total_bytes - plan.initial_bytes;
+    if let Ok(available) = fs4::available_space(&download_dir)
+        && available < needed
+    {
+        let reason = RejectReason::InsufficientStorage;
+        send_last(&mut ctrl_send, &Control::Reject { reason }).await;
+        return Err(EngineError::InsufficientStorage { needed, available });
+    }
+
+    let progress = Arc::new(Progress {
+        transfer_id,
+        total_bytes,
+        total_files,
+        initial_bytes: plan.initial_bytes,
+        bytes_done: AtomicU64::new(plan.initial_bytes),
+        files_done: AtomicU32::new(plan.done.len() as u32),
+        started: Instant::now(),
+        sink: on_progress,
+    });
+    let files = Arc::new(plan.files);
+    let accept = Control::Accept {
+        offsets: plan.offsets,
+        done: plan.done,
     };
-    store.create_transfer(&record)?;
-
-    send_control(&mut ctrl_send, &Control::Accept { offsets }).await?;
-
-    let total_files = files.len() as u32;
-    let bytes_done = Arc::new(AtomicU64::new(initial_done));
-    let files_done = Arc::new(AtomicU32::new(0));
-    let start_time = Instant::now();
-    let on_progress = Arc::new(on_progress);
-    let progress_done = Arc::new(AtomicBool::new(false));
-
-    let progress_task = {
-        let bytes_done = bytes_done.clone();
-        let files_done = files_done.clone();
-        let on_progress = on_progress.clone();
-        let progress_done = progress_done.clone();
-        let cancel = cancel.clone();
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(PROGRESS_THROTTLE);
-            while !progress_done.load(Ordering::Relaxed) && !cancel.is_cancelled() {
-                interval.tick().await;
-                let done = bytes_done.load(Ordering::Relaxed);
-                let elapsed = start_time.elapsed().as_secs_f64().max(0.001);
-                let speed_bps = (done.saturating_sub(initial_done) as f64 / elapsed) as u64;
-                on_progress(ProgressUpdate {
-                    transfer_id,
-                    bytes_done: done,
-                    total_bytes,
-                    files_done: files_done.load(Ordering::Relaxed),
-                    total_files,
-                    speed_bps,
-                });
-            }
-        })
+    let reporter = progress.report();
+    let (failure_tx, failures) = mpsc::channel(1);
+    let streams = StreamReceiver {
+        conn: conn.clone(),
+        transfer_id,
+        files: files.clone(),
+        store: store.clone(),
+        progress: progress.clone(),
+        thermal_throttled,
+        failures: failure_tx,
     };
+    let streams = BackgroundTask::spawn(streams.run());
 
-    // Spawn accept loop for incoming file uni-streams.
-    let file_states = Arc::new(file_states);
-    let uni_task = {
-        let conn = conn.clone();
-        let file_states = file_states.clone();
-        let store = store.clone();
-        let bytes_done = bytes_done.clone();
-        let cancel = cancel.clone();
-        let thermal_throttled = thermal_throttled.clone();
-        tokio::spawn(async move {
-            loop {
-                let uni = tokio::select! {
-                    _ = cancel.cancelled() => break,
-                    res = conn.accept_uni() => match res {
-                        Ok(s) => s,
-                        Err(_) => break,
-                    }
-                };
-                let file_states = file_states.clone();
-                let store = store.clone();
-                let bytes_done = bytes_done.clone();
-                let cancel = cancel.clone();
-                let thermal_throttled = thermal_throttled.clone();
-                tokio::spawn(async move {
-                    if let Err(e) = receive_single_stream(
-                        uni,
-                        transfer_id,
-                        &file_states,
-                        &store,
-                        &bytes_done,
-                        &cancel,
-                        &thermal_throttled,
-                    )
-                    .await
-                    {
-                        debug!(error = %e, "uni stream receive ended with error");
-                    }
-                });
-            }
-        })
-    };
-
-    // Read control messages (`FileDone`, `Complete`, `Cancel`).
-    let mut verified_count: u32 = 0;
-    let outcome: Result<()> = loop {
-        let msg = tokio::select! {
-            _ = cancel.cancelled() => {
-                let _ = send_control(&mut ctrl_send, &Control::Cancel { reason: CancelReason::UserCancelled }).await;
-                break Err(EngineError::Cancelled(CancelReason::UserCancelled));
-            }
-            res = recv_control(&mut ctrl_recv) => match res {
-                Ok(m) => m,
-                Err(e) => break Err(e),
-            }
-        };
-
-        match msg {
-            Control::FileDone { file_id, blake3 } => {
-                let Some(state) = file_states.get(&file_id) else {
-                    break Err(EngineError::Protocol(format!(
-                        "FileDone for unknown file_id {file_id}"
-                    )));
-                };
-
-                // Wait for the uni-stream for this file to finish writing and hashing.
-                loop {
-                    // Register before checking, so a stream finishing in between
-                    // does not leave this loop waiting forever.
-                    let notified = state.done_notify.notified();
-                    if state.computed_hash.lock().await.is_some()
-                        || state.error.lock().await.is_some()
-                    {
-                        break;
-                    }
-                    tokio::select! {
-                        _ = cancel.cancelled() => break,
-                        _ = notified => {}
-                    }
-                }
-
-                if let Some(err_msg) = state.error.lock().await.clone() {
-                    break Err(EngineError::Transport(err_msg));
-                }
-                let Some(computed) = *state.computed_hash.lock().await else {
-                    break Err(EngineError::Cancelled(CancelReason::UserCancelled));
-                };
-
-                if computed != blake3 {
-                    let _ = tokio::fs::remove_file(&state.part_path).await;
-                    let _ = store.update_file_progress(
-                        transfer_id,
-                        file_id,
-                        0,
-                        TransferStatus::Failed,
-                        None,
-                    );
-                    let _ = send_control(
-                        &mut ctrl_send,
-                        &Control::Cancel {
-                            reason: CancelReason::HashMismatch,
-                        },
-                    )
-                    .await;
-                    break Err(EngineError::HashMismatch { file_id });
-                }
-
-                // Atomically rename verified part file to its final destination.
-                tokio::fs::rename(&state.part_path, &state.final_path).await?;
-                store.update_file_progress(
-                    transfer_id,
-                    file_id,
-                    state.meta.size,
-                    TransferStatus::Completed,
-                    Some(blake3),
-                )?;
-                verified_count += 1;
-                files_done.store(verified_count, Ordering::Relaxed);
-            }
-            Control::Complete => {
-                if verified_count != total_files {
-                    break Err(EngineError::Protocol(format!(
-                        "Complete received with {verified_count}/{total_files} files verified"
-                    )));
-                }
-                break Ok(());
-            }
-            Control::Cancel { reason } => {
-                cancel.cancel();
-                break Err(EngineError::Cancelled(reason));
-            }
-            other => {
-                warn!(?other, "unexpected control frame during receive");
-                break Err(EngineError::Protocol(format!(
-                    "unexpected control frame: {other:?}"
-                )));
-            }
+    let outcome = async {
+        for dir in files.values().map(|f| &f.dir).collect::<HashSet<_>>() {
+            tokio::fs::create_dir_all(dir).await?;
         }
-    };
-
-    progress_done.store(true, Ordering::Relaxed);
-    progress_task.abort();
-    uni_task.abort();
+        send_control(&mut ctrl_send, &accept).await?;
+        receive_files(
+            &conn,
+            &mut ctrl_recv,
+            &files,
+            &store,
+            &cancel,
+            &progress,
+            failures,
+        )
+        .await
+    }
+    .await;
+    reporter.stop().await;
+    streams.stop().await;
 
     match outcome {
         Ok(()) => {
-            let elapsed = start_time.elapsed().as_secs_f64().max(0.001);
-            let speed_bps = (total_bytes.saturating_sub(initial_done) as f64 / elapsed) as u64;
-            on_progress(ProgressUpdate {
+            progress.emit();
+            store.update_transfer_status(
                 transfer_id,
-                bytes_done: total_bytes,
-                total_bytes,
-                files_done: total_files,
-                total_files,
-                speed_bps,
-            });
-            store.update_transfer_status(transfer_id, TransferStatus::Completed, Some(unix_now()))?;
-            let _ = ctrl_send.finish();
+                TransferStatus::Completed,
+                Some(unix_now()),
+            )?;
+            if send_control(&mut ctrl_send, &Control::Received)
+                .await
+                .is_ok()
+            {
+                let _ = ctrl_send.finish();
+                let _ = tokio::time::timeout(CLOSE_TIMEOUT, conn.closed()).await;
+            }
             conn.close(0u32.into(), b"complete");
             Ok(())
         }
         Err(e) => {
-            let status = match e {
-                EngineError::Cancelled(_) => TransferStatus::Cancelled,
-                _ => TransferStatus::Failed,
-            };
-            let _ = store.update_transfer_status(transfer_id, status, Some(unix_now()));
-            if status == TransferStatus::Cancelled {
+            if let Some(reason) = reason_for(&e) {
+                send_last(&mut ctrl_send, &Control::Cancel { reason }).await;
+            }
+            if matches!(e, EngineError::Cancelled(_)) {
                 // Nobody resumes a cancelled transfer.
-                for state in file_states.values() {
-                    let _ = tokio::fs::remove_file(&state.part_path).await;
+                for file in files.values() {
+                    let _ = tokio::fs::remove_file(&file.part_path).await;
                 }
             }
             Err(e)
         }
+    }
+}
+
+/// Verify and save files as the sender finishes them, until it says it is done.
+async fn receive_files(
+    conn: &quinn::Connection,
+    ctrl_recv: &mut quinn::RecvStream,
+    files: &HashMap<u32, Arc<RecvFile>>,
+    store: &Store,
+    cancel: &CancelToken,
+    progress: &Progress,
+    mut failures: mpsc::Receiver<EngineError>,
+) -> Result<()> {
+    let transfer_id = progress.transfer_id;
+    let mut saved: HashSet<u32> = HashSet::with_capacity(files.len());
+    loop {
+        let msg = tokio::select! {
+            _ = cancel.cancelled() => {
+                return Err(EngineError::Cancelled(CancelReason::UserCancelled));
+            }
+            Some(e) = failures.recv() => return Err(e),
+            msg = recv_control(ctrl_recv) => msg?,
+        };
+        let (file_id, expected) = match msg {
+            Control::FileDone { file_id, blake3 } => (file_id, blake3),
+            Control::Complete if saved.len() == files.len() => return Ok(()),
+            Control::Cancel { reason } => return Err(EngineError::from_peer(reason)),
+            other => {
+                return Err(EngineError::Protocol(format!(
+                    "unexpected control frame with {}/{} files received: {other:?}",
+                    saved.len(),
+                    files.len()
+                )));
+            }
+        };
+        let Some(file) = files.get(&file_id).filter(|_| saved.insert(file_id)) else {
+            return Err(EngineError::Protocol(format!(
+                "unexpected FileDone for file_id {file_id}"
+            )));
+        };
+
+        let received = tokio::select! {
+            _ = cancel.cancelled() => {
+                return Err(EngineError::Cancelled(CancelReason::UserCancelled));
+            }
+            Some(e) = failures.recv() => return Err(e),
+            res = file.wait() => res.map_err(EngineError::Transport)?,
+            _ = conn.closed() => {
+                return Err(EngineError::Transport("connection to the sender was lost".into()));
+            }
+        };
+        if received != expected {
+            let _ = tokio::fs::remove_file(&file.part_path).await;
+            store.update_file_progress(transfer_id, file_id, 0, TransferStatus::Failed, None)?;
+            return Err(EngineError::HashMismatch { file_id });
+        }
+
+        let path = publish(&file.part_path, &file.dir, &file.safe_name).await?;
+        store.set_file_path(transfer_id, file_id, &path)?;
+        store.update_file_progress(
+            transfer_id,
+            file_id,
+            file.meta.size,
+            TransferStatus::Completed,
+            Some(expected),
+        )?;
+        progress.files_done.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+impl RecvFile {
+    /// Wait until the file's stream has ended.
+    async fn wait(&self) -> std::result::Result<[u8; 32], String> {
+        loop {
+            // Register before checking, so a stream ending in between is not missed.
+            let finished = self.finished.notified();
+            tokio::pin!(finished);
+            finished.as_mut().enable();
+            if let Some(outcome) = self.outcome.lock().await.clone() {
+                return outcome;
+            }
+            finished.await;
+        }
+    }
+}
+
+/// Receives the data streams of a transfer.
+#[derive(Clone)]
+struct StreamReceiver {
+    conn: quinn::Connection,
+    transfer_id: Uuid,
+    files: Arc<HashMap<u32, Arc<RecvFile>>>,
+    store: Store,
+    progress: Arc<Progress>,
+    thermal_throttled: Arc<AtomicBool>,
+    /// Reports what must end the transfer without waiting for `FileDone`.
+    failures: mpsc::Sender<EngineError>,
+}
+
+impl StreamReceiver {
+    /// Accept streams until the connection ends. Dropping this drops them all.
+    async fn run(self) {
+        let mut streams = JoinSet::new();
+        loop {
+            tokio::select! {
+                uni = self.conn.accept_uni() => match uni {
+                    Ok(uni) => { streams.spawn(self.clone().receive(uni)); }
+                    Err(_) => break,
+                },
+                Some(_) = streams.join_next() => {}
+            }
+        }
+        while streams.join_next().await.is_some() {}
+    }
+
+    async fn receive(self, mut uni: quinn::RecvStream) {
+        let file = match self.identify(&mut uni).await {
+            Ok(file) => file,
+            Err(e) => return self.fail(&mut uni, e).await,
+        };
+        let result = self.store_data(&file, &mut uni).await;
+        let outcome = match &result {
+            Ok(digest) => Ok(*digest),
+            Err(e) => Err(e.to_string()),
+        };
+        *file.outcome.lock().await = Some(outcome);
+        file.finished.notify_waiters();
+        if let Err(e) = result {
+            self.fail(&mut uni, e).await;
+        }
+    }
+
+    async fn fail(&self, uni: &mut quinn::RecvStream, err: EngineError) {
+        debug!(error = %err, "uni stream receive ended with error");
+        let _ = uni.stop(1u32.into());
+        // A broken stream is explained by a `Cancel` or the lost connection.
+        if !matches!(err, EngineError::Transport(_)) {
+            let _ = self.failures.try_send(err);
+        }
+    }
+
+    /// Find out which file a stream carries, allowing each only once.
+    async fn identify(&self, uni: &mut quinn::RecvStream) -> Result<Arc<RecvFile>> {
+        let mut bytes = [0u8; DATA_STREAM_HEADER_LEN];
+        uni.read_exact(&mut bytes)
+            .await
+            .map_err(|e| EngineError::Transport(format!("read data header: {e}")))?;
+        let hdr = decode_data_header(&bytes);
+        let file = self
+            .files
+            .get(&hdr.file_id)
+            .filter(|f| f.offset == hdr.offset && !f.started.swap(true, Ordering::Relaxed));
+        file.cloned().ok_or_else(|| {
+            EngineError::Protocol(format!(
+                "unexpected data stream for file_id {} at {}",
+                hdr.file_id, hdr.offset
+            ))
+        })
+    }
+
+    async fn store_data(&self, file: &RecvFile, uni: &mut quinn::RecvStream) -> Result<[u8; 32]> {
+        let size = file.meta.size;
+        let mut hasher = blake3::Hasher::new();
+        let mut buf = vec![0u8; IO_BUF_SIZE];
+        let mut out = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(file.offset == 0)
+            .open(&file.part_path)
+            .await?;
+        out.set_len(file.offset).await?;
+        let mut hashed = 0;
+        while hashed < file.offset {
+            hashed += read_part(
+                &mut out,
+                &mut buf,
+                file.offset - hashed,
+                &file.meta,
+                &mut hasher,
+            )
+            .await?;
+        }
+        out.seek(SeekFrom::Start(file.offset)).await?;
+
+        let mut received = file.offset;
+        let mut since_checkpoint: u64 = 0;
+        while let Some(n) = uni
+            .read(&mut buf)
+            .await
+            .map_err(|e| EngineError::Transport(format!("read data chunk: {e}")))?
+        {
+            if n as u64 > size - received {
+                return Err(EngineError::Protocol(format!(
+                    "more data than the {size} bytes offered for {}",
+                    file.meta.name
+                )));
+            }
+            hasher.update(&buf[..n]);
+            out.write_all(&buf[..n]).await?;
+            received += n as u64;
+            since_checkpoint += n as u64;
+            self.progress
+                .bytes_done
+                .fetch_add(n as u64, Ordering::Relaxed);
+            if self.thermal_throttled.load(Ordering::Relaxed) {
+                tokio::time::sleep(THERMAL_PACING_DELAY).await;
+            }
+            if since_checkpoint >= CHECKPOINT_INTERVAL_BYTES {
+                out.flush().await?;
+                self.checkpoint(file, received);
+                since_checkpoint = 0;
+            }
+        }
+        if received != size {
+            return Err(EngineError::Protocol(format!(
+                "{} ended after {received} of {size} bytes",
+                file.meta.name
+            )));
+        }
+        out.flush().await?;
+        self.checkpoint(file, received);
+        Ok(*hasher.finalize().as_bytes())
+    }
+
+    fn checkpoint(&self, file: &RecvFile, received: u64) {
+        let _ = self.store.update_file_progress(
+            self.transfer_id,
+            file.meta.id,
+            received,
+            TransferStatus::InProgress,
+            None,
+        );
     }
 }
 
@@ -943,159 +1222,79 @@ pub(crate) async fn remove_stale_parts(store: &Store) -> Result<()> {
         if t.direction != TransferDirection::Receive || !ended || t.created_at > cutoff {
             continue;
         }
-        for f in t.files.iter().filter(|f| f.status != TransferStatus::Completed) {
-            let Some(dir) = Path::new(&f.path).parent() else { continue };
-            let safe_name = f.name.rsplit('/').next().unwrap_or(&f.name);
-            let _ = tokio::fs::remove_file(part_path(dir, t.id, f.file_id, safe_name)).await;
-        }
+        remove_parts(&t).await;
     }
     Ok(())
 }
 
-async fn receive_single_stream(
-    mut uni: quinn::RecvStream,
-    transfer_id: Uuid,
-    file_states: &HashMap<u32, Arc<RecvFileState>>,
-    store: &Store,
-    total_bytes_done: &Arc<AtomicU64>,
-    cancel: &CancelToken,
-    thermal_throttled: &Arc<AtomicBool>,
-) -> Result<()> {
-    let mut hdr_bytes = [0u8; DATA_STREAM_HEADER_LEN];
-    uni.read_exact(&mut hdr_bytes)
-        .await
-        .map_err(|e| EngineError::Transport(format!("read data header: {e}")))?;
-    let hdr = decode_data_header(&hdr_bytes);
-
-    let Some(state) = file_states.get(&hdr.file_id) else {
-        return Err(EngineError::Protocol(format!(
-            "data stream for unknown file_id {}",
-            hdr.file_id
-        )));
-    };
-
-    let result = async {
-        let mut hasher = blake3::Hasher::new();
-        let mut buf = vec![0u8; IO_BUF_SIZE];
-
-        let mut file = if hdr.offset > 0 && hdr.offset == state.expected_offset {
-            let mut f = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&state.part_path)
-                .await?;
-            f.set_len(hdr.offset).await?;
-            f.seek(SeekFrom::Start(0)).await?;
-            let mut remaining = hdr.offset;
-            while remaining > 0 {
-                let to_read = (remaining as usize).min(buf.len());
-                let n = f.read(&mut buf[..to_read]).await?;
-                if n == 0 {
-                    return Err(EngineError::Protocol(
-                        "partial file shorter than resume offset".into(),
-                    ));
-                }
-                hasher.update(&buf[..n]);
-                remaining -= n as u64;
-            }
-            f.seek(SeekFrom::Start(hdr.offset)).await?;
-            f
-        } else {
-            OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .open(&state.part_path)
-                .await?
+/// Delete the unfinished data of a transfer that was being received.
+async fn remove_parts(t: &TransferRecord) {
+    for f in t
+        .files
+        .iter()
+        .filter(|f| f.status != TransferStatus::Completed)
+    {
+        let Some(dir) = Path::new(&f.path).parent() else {
+            continue;
         };
-
-        let mut file_bytes: u64 = hdr.offset;
-        let mut since_checkpoint: u64 = 0;
-
-        loop {
-            if cancel.is_cancelled() {
-                return Err(EngineError::Cancelled(CancelReason::UserCancelled));
-            }
-            match uni
-                .read(&mut buf)
-                .await
-                .map_err(|e| EngineError::Transport(format!("read data chunk: {e}")))?
-            {
-                Some(0) => continue,
-                Some(n) => {
-                    hasher.update(&buf[..n]);
-                    file.write_all(&buf[..n]).await?;
-                    file_bytes += n as u64;
-                    since_checkpoint += n as u64;
-                    total_bytes_done.fetch_add(n as u64, Ordering::Relaxed);
-                    if thermal_throttled.load(Ordering::Relaxed) {
-                        tokio::time::sleep(THERMAL_PACING_DELAY).await;
-                    }
-
-                    if since_checkpoint >= CHECKPOINT_INTERVAL_BYTES {
-                        file.flush().await?;
-                        let _ = store.update_file_progress(
-                            transfer_id,
-                            hdr.file_id,
-                            file_bytes,
-                            TransferStatus::InProgress,
-                            None,
-                        );
-                        since_checkpoint = 0;
-                    }
-                }
-                None => break,
-            }
-        }
-
-        file.flush().await?;
-        let _ = store.update_file_progress(
-            transfer_id,
-            hdr.file_id,
-            file_bytes,
-            TransferStatus::InProgress,
-            None,
-        );
-        Ok::<[u8; 32], EngineError>(*hasher.finalize().as_bytes())
-    }
-    .await;
-
-    match result {
-        Ok(digest) => {
-            *state.computed_hash.lock().await = Some(digest);
-            state.done_notify.notify_waiters();
-            Ok(())
-        }
-        Err(e) => {
-            *state.error.lock().await = Some(e.to_string());
-            state.done_notify.notify_waiters();
-            Err(e)
-        }
+        let safe_name = f.name.rsplit('/').next().unwrap_or(&f.name);
+        let _ = tokio::fs::remove_file(part_path(dir, t.id, f.file_id, safe_name)).await;
     }
 }
 
-/// Choose a non-colliding destination path inside `dir` (e.g. `photo (1).jpg`).
-fn unique_destination_path(dir: &Path, filename: &str) -> PathBuf {
-    let candidate = dir.join(filename);
-    if !candidate.exists() {
-        return candidate;
+/// Forget transfers that have ended, with what they left unfinished. Received
+/// files stay where they are.
+pub(crate) async fn clear_history(store: &Store) -> Result<()> {
+    let ended = [TransferStatus::Cancelled, TransferStatus::Failed];
+    for t in store.list_history(u32::MAX)? {
+        if t.direction == TransferDirection::Receive && ended.contains(&t.status) {
+            remove_parts(&t).await;
+        }
     }
+    store.clear_history()
+}
+
+/// Move a verified file to a free name in `dir` (e.g. `photo (1).jpg`).
+///
+/// The name is reserved by creating it, which also holds against files that
+/// arrive at the same time and disks that ignore case.
+async fn publish(part: &Path, dir: &Path, filename: &str) -> Result<PathBuf> {
     let path = Path::new(filename);
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or(filename);
-    let ext = path.extension().and_then(|e| e.to_str());
-
-    for n in 1u32..10_000 {
-        let next_name = match ext {
-            Some(e) => format!("{stem} ({n}).{e}"),
-            None => format!("{stem} ({n})"),
-        };
-        let next = dir.join(next_name);
-        if !next.exists() {
-            return next;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
+    let mut target = dir.join(filename);
+    for n in 1u32.. {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .await
+        {
+            Ok(_) => break,
+            // Windows reports an existing folder as a permission problem.
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AlreadyExists
+                    || tokio::fs::symlink_metadata(&target).await.is_ok() =>
+            {
+                target = if n < 10_000 {
+                    dir.join(format!("{stem} ({n}){ext}"))
+                } else {
+                    dir.join(format!("{}{ext}", Uuid::new_v4()))
+                };
+            }
+            Err(e) => return Err(e.into()),
         }
     }
-    dir.join(format!("{}_{filename}", Uuid::new_v4()))
+    if let Err(e) = tokio::fs::rename(part, &target).await {
+        let _ = tokio::fs::remove_file(&target).await;
+        return Err(e.into());
+    }
+    Ok(target)
 }

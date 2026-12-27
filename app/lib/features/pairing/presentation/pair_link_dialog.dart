@@ -5,13 +5,15 @@ import '../../../core/ui/app_icons.dart';
 import '../../../core/ui/app_layout.dart';
 import '../../../core/ui/app_typography.dart';
 
-/// Asks before using a pairing link that was opened from outside the app.
+/// Asks before using a pairing link that was opened from outside the app, or
+/// what was read from an NFC tag or device.
 ///
 /// Pops with `true` only if the user agrees.
 class PairLinkDialog extends StatelessWidget {
   const PairLinkDialog({
     required this.preview,
-    required this.joinsWifi,
+    this.joinsWifi = false,
+    this.viaNfc = false,
     super.key,
   });
 
@@ -19,6 +21,9 @@ class PairLinkDialog extends StatelessWidget {
 
   /// Whether this device will join the link's Wi-Fi network by itself.
   final bool joinsWifi;
+
+  /// Whether this came from an NFC tap instead of a link.
+  final bool viaNfc;
 
   @override
   Widget build(BuildContext context) {
@@ -53,8 +58,13 @@ class PairLinkDialog extends StatelessWidget {
               ),
               const SizedBox(height: 16),
               Text(
-                'You opened a pairing link. Anyone can make one and choose the '
-                'name it shows, so continue only if you know who it came from.',
+                viaNfc
+                    ? 'You tapped an NFC tag or device. Anyone can make a tag '
+                          'and choose the name it shows, so continue only if '
+                          'this is the device you meant to tap.'
+                    : 'You opened a pairing link. Anyone can make one and '
+                          'choose the name it shows, so continue only if you '
+                          'know who it came from.',
                 style: text.bodyMedium,
               ),
               const SizedBox(height: 10),

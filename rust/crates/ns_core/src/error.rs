@@ -37,6 +37,9 @@ pub enum EngineError {
     #[error("transfer cancelled: {0:?}")]
     Cancelled(ns_proto::CancelReason),
 
+    #[error("peer stopped the transfer: {0:?}")]
+    PeerStopped(ns_proto::CancelReason),
+
     #[error("insufficient storage: need {needed} bytes, available {available} bytes")]
     InsufficientStorage { needed: u64, available: u64 },
 
@@ -54,6 +57,17 @@ pub enum EngineError {
 
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+impl EngineError {
+    /// What a peer's `Cancel` means here. Only a person cancelling counts as
+    /// cancelled; anything else is a failure that can be tried again.
+    pub(crate) fn from_peer(reason: ns_proto::CancelReason) -> Self {
+        match reason {
+            ns_proto::CancelReason::UserCancelled => Self::Cancelled(reason),
+            other => Self::PeerStopped(other),
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, EngineError>;

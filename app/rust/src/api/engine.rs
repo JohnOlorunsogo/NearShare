@@ -177,6 +177,7 @@ pub enum EngineEventKind {
     PeerLost,
     SasRequired,
     IncomingOffer,
+    TransferStarted,
     TransferProgress,
     TransferFinished,
     PeerPaired,
@@ -241,6 +242,7 @@ pub struct EngineEventDto {
     pub session_id: Option<String>,
     pub sas_code: Option<String>,
     pub is_initiator: Option<bool>,
+    pub is_send: bool,
     pub transfer_id: Option<String>,
     pub files: Vec<FileMetaDto>,
     pub total_bytes: u64,
@@ -263,6 +265,7 @@ impl EngineEventDto {
             session_id: None,
             sas_code: None,
             is_initiator: None,
+            is_send: false,
             transfer_id: None,
             files: Vec::new(),
             total_bytes: 0,
@@ -358,6 +361,17 @@ fn map_event(ev: EngineEvent) -> EngineEventDto {
             dto.error = error;
             dto
         }
+        EngineEvent::TransferStarted {
+            transfer_id,
+            peer_name,
+            is_send,
+        } => {
+            let mut dto = EngineEventDto::empty(EngineEventKind::TransferStarted);
+            dto.transfer_id = Some(transfer_id.to_string());
+            dto.peer_name = Some(peer_name);
+            dto.is_send = is_send;
+            dto
+        }
         EngineEvent::PeerPaired { peer_id, peer_name } => {
             let mut dto = EngineEventDto::empty(EngineEventKind::PeerPaired);
             dto.peer_id = Some(peer_id.0);
@@ -442,10 +456,24 @@ pub async fn nearby_peers() -> Result<Vec<PeerDto>> {
         .collect())
 }
 
-pub async fn send_files(peer_id: String, file_paths: Vec<String>) -> Result<String> {
+/// The ID for a send: that of the failed one it resumes, or a new one.
+fn send_id(resume_id: Option<String>) -> Result<Uuid> {
+    resume_id.map_or_else(
+        || Ok(Uuid::new_v4()),
+        |id| Uuid::parse_str(&id).context("invalid resume_id UUID"),
+    )
+}
+
+pub async fn send_files(
+    peer_id: String,
+    file_paths: Vec<String>,
+    resume_id: Option<String>,
+) -> Result<String> {
     let engine = current_engine().await?;
     let paths = file_paths.into_iter().map(PathBuf::from).collect();
-    let tid = engine.send(DeviceId(peer_id), paths).await?;
+    let tid = engine
+        .send_with_id(DeviceId(peer_id), paths, send_id(resume_id)?)
+        .await?;
     Ok(tid.to_string())
 }
 
@@ -473,6 +501,18 @@ pub async fn cancel_transfer(transfer_id: String) -> Result<()> {
 pub async fn get_history(limit: u32) -> Result<Vec<TransferRecordDto>> {
     let engine = current_engine().await?;
     Ok(engine.history(limit)?.into_iter().map(Into::into).collect())
+}
+
+pub async fn clear_history() -> Result<()> {
+    let engine = current_engine().await?;
+    engine.clear_history().await?;
+    Ok(())
+}
+
+pub async fn forget_device(device_id: String) -> Result<()> {
+    let engine = current_engine().await?;
+    engine.forget_device(&DeviceId(device_id)).await?;
+    Ok(())
 }
 
 pub async fn get_devices() -> Result<Vec<KnownDeviceDto>> {
@@ -537,16 +577,29 @@ pub async fn pair_from_qr(uri: String, trust: bool) -> Result<PeerDto> {
 
 /// Read a pairing link without pairing, trusting or saving anything.
 pub async fn preview_pairing_uri(uri: String) -> Result<PairingPreviewDto> {
-    let now = std::time::SystemTime::now()
+    Ok(ns_core::preview_pairing_uri(&uri, unix_now())?.into())
+}
+
+/// Read what a nearby device or tag sent, without pairing, trusting or saving anything.
+pub async fn preview_proximity_bootstrap(cbor: Vec<u8>) -> Result<PairingPreviewDto> {
+    Ok(ns_core::preview_proximity_bootstrap(&cbor, unix_now())?.into())
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    let preview = ns_core::preview_pairing_uri(&uri, now)?;
-    Ok(PairingPreviewDto {
-        id: preview.id.to_string(),
-        name: preview.name,
-        model: preview.model,
-        hotspot_ssid: preview.hotspot_ssid,
-    })
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+impl From<ns_core::PairingPreview> for PairingPreviewDto {
+    fn from(p: ns_core::PairingPreview) -> Self {
+        Self {
+            id: p.id.to_string(),
+            name: p.name,
+            model: p.model,
+            hotspot_ssid: p.hotspot_ssid,
+        }
+    }
 }
 
 pub async fn pair_from_qr_detailed(uri: String, trust: bool) -> Result<QrPairOutcomeDto> {
@@ -589,7 +642,11 @@ pub async fn pair_with_pin(addr: String, pin: String, trust: bool) -> Result<Pee
     Ok(peer.into())
 }
 
-pub async fn send_fds(peer_id: String, fds: Vec<FdItemDto>) -> Result<String> {
+pub async fn send_fds(
+    peer_id: String,
+    fds: Vec<FdItemDto>,
+    resume_id: Option<String>,
+) -> Result<String> {
     #[cfg(unix)]
     {
         let engine = current_engine().await?;
@@ -602,12 +659,14 @@ pub async fn send_fds(peer_id: String, fds: Vec<FdItemDto>) -> Result<String> {
                 rel_path: f.rel_path,
             })
             .collect();
-        let tid = engine.send_sources(DeviceId(peer_id), sources).await?;
+        let tid = engine
+            .send_sources_with_id(DeviceId(peer_id), sources, send_id(resume_id)?)
+            .await?;
         Ok(tid.to_string())
     }
     #[cfg(not(unix))]
     {
-        let _ = (peer_id, fds);
+        let _ = (peer_id, fds, resume_id);
         Err(anyhow!("FD streaming is only supported on Unix platforms"))
     }
 }
@@ -644,10 +703,7 @@ pub async fn push_external_peer(
     let pubkey: [u8; 32] = key_vec
         .try_into()
         .map_err(|_| anyhow!("pubkey must be 32 bytes"))?;
-    let parsed_addrs: Vec<SocketAddr> = addrs
-        .into_iter()
-        .filter_map(|s| s.parse().ok())
-        .collect();
+    let parsed_addrs: Vec<SocketAddr> = addrs.into_iter().filter_map(|s| s.parse().ok()).collect();
     engine.push_external_peer(DiscoveredPeer {
         id: DeviceId(id),
         pubkey,

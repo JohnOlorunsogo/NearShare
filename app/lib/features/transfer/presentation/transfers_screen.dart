@@ -62,7 +62,13 @@ class TransfersScreen extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Column(
               children: [
-                for (final t in finished) _FinishedTransfer(transfer: t),
+                for (final t in finished)
+                  _FinishedTransfer(
+                    transfer: t,
+                    onResume: notifier.canResume(t)
+                        ? () => notifier.resume(t.transferId)
+                        : null,
+                  ),
               ],
             ),
           ),
@@ -249,9 +255,12 @@ class _ApproachStage extends StatelessWidget {
 }
 
 class _FinishedTransfer extends StatelessWidget {
-  const _FinishedTransfer({required this.transfer});
+  const _FinishedTransfer({required this.transfer, this.onResume});
 
   final ActiveTransfer transfer;
+
+  /// Continues a failed send, where that is possible.
+  final VoidCallback? onResume;
 
   @override
   Widget build(BuildContext context) {
@@ -290,6 +299,14 @@ class _FinishedTransfer extends StatelessWidget {
                     child: Text(
                       describeError(error),
                       style: text.bodySmall?.copyWith(color: c.danger),
+                    ),
+                  ),
+                if (onResume != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: OutlinedButton(
+                      onPressed: onResume,
+                      child: const Text('Resume'),
                     ),
                   ),
               ],

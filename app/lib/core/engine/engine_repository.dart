@@ -21,9 +21,12 @@ abstract class EngineRepository {
 
   Future<List<Peer>> nearbyPeers();
 
+  /// Sends files and folders. [resumeId] continues that failed transfer, which
+  /// must have had the same files in the same order.
   Future<String> sendFiles({
     required String peerId,
     required List<String> filePaths,
+    String? resumeId,
   });
 
   Future<void> confirmSas({
@@ -41,7 +44,13 @@ abstract class EngineRepository {
 
   Future<List<TransferRecord>> getHistory({int limit = 50});
 
+  /// Forgets transfers that have ended. Received files are kept.
+  Future<void> clearHistory();
+
   Future<List<KnownDevice>> getDevices();
+
+  /// Forgets a device, its trust and the name the user gave it.
+  Future<void> forgetDevice(String deviceId);
 
   Future<void> setTrusted({required String deviceId, required bool trusted});
 
@@ -76,14 +85,19 @@ abstract class EngineRepository {
     bool trust = true,
   });
 
+  /// Like [sendFiles], for files that are already open.
   Future<String> sendFds({
     required String peerId,
     required List<SharedFdItem> fds,
+    String? resumeId,
   });
 
   ProximityConstants proximityConstants();
 
   Future<List<int>> encodeProximityBootstrap({int ttlSecs = 120});
+
+  /// Reads what a nearby device or tag sent, without pairing or trusting it.
+  Future<PairingPreview> previewProximityBootstrap(List<int> cbor);
 
   Future<QrPairOutcome> ingestProximityBootstrap({
     required List<int> cbor,

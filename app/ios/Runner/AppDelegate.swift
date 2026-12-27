@@ -1,5 +1,4 @@
 import CoreBluetooth
-import CoreNFC
 import Darwin
 import Flutter
 import NetworkExtension
@@ -243,6 +242,46 @@ final class SaveFolderPicker: NSObject, UIDocumentPickerDelegate {
   }
 }
 
+/// Keeps the screen on while files move, and asks for the short extra time iOS
+/// grants when the app goes to the background.
+final class TransferKeeper {
+  static let shared = TransferKeeper()
+
+  private var task = UIBackgroundTaskIdentifier.invalid
+  private var observers: [NSObjectProtocol] = []
+
+  func set(_ on: Bool) {
+    UIApplication.shared.isIdleTimerDisabled = on
+    observers.forEach(NotificationCenter.default.removeObserver)
+    observers = []
+    end()
+    guard on else { return }
+    if UIApplication.shared.applicationState == .background { begin() }
+    let center = NotificationCenter.default
+    observers = [
+      center.addObserver(
+        forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+      ) { [weak self] _ in self?.begin() },
+      center.addObserver(
+        forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+      ) { [weak self] _ in self?.end() },
+    ]
+  }
+
+  private func begin() {
+    guard task == .invalid else { return }
+    task = UIApplication.shared.beginBackgroundTask(withName: "transfer") { [weak self] in
+      self?.end()
+    }
+  }
+
+  private func end() {
+    guard task != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(task)
+    task = .invalid
+  }
+}
+
 /// Keeps a `nearshare://pair` link until Dart asks for it, since a link can
 /// arrive before the Flutter engine is running.
 final class PairLinkInbox {
@@ -255,6 +294,9 @@ final class PairLinkInbox {
     self.channel = channel
     channel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
+      case "setTransferring":
+        TransferKeeper.shared.set((call.arguments as? [String: Any])?["on"] as? Bool ?? false)
+        result(nil)
       case "takePairLink":
         result(self?.pending)
         self?.pending = nil
@@ -410,13 +452,11 @@ private final class BonjourShim: NSObject, NetServiceBrowserDelegate, NetService
 /// Phase 4 iOS proximity & thermal telemetry shim:
 /// - Foreground CoreBluetooth peripheral (custom 128-bit service UUID + CBOR GATT characteristic)
 /// - 30-second bounded CoreBluetooth central scanner with RSSI threshold
-/// - CoreNFC NDEF reader (iOS cannot emulate third-party HCE tags)
 /// - `ProcessInfo.thermalState` notifications mapped to Rust's 42°C thermal guardrail
 private final class IosProximityShim: NSObject,
   CBPeripheralManagerDelegate,
   CBCentralManagerDelegate,
-  CBPeripheralDelegate,
-  NFCNDEFReaderSessionDelegate
+  CBPeripheralDelegate
 {
   private let channel: FlutterMethodChannel
   private var serviceUuid = CBUUID(string: "7e4f0001-8c2d-4a91-b3f0-9a1c5e2b7d01")
@@ -429,7 +469,6 @@ private final class IosProximityShim: NSObject,
   private var activePeripherals: [UUID: CBPeripheral] = [:]
   private var seenIds: Set<UUID> = []
   private var stopTimer: Timer?
-  private var nfcSession: NFCNDEFReaderSession?
 
   init(channel: FlutterMethodChannel) {
     self.channel = channel
@@ -464,7 +503,8 @@ private final class IosProximityShim: NSObject,
     case "capabilities":
       result([
         "supportsBle": true,
-        "supportsNfcRead": NFCNDEFReaderSession.readingAvailable,
+        // Android taps use a card format that iPhones cannot read as a tag.
+        "supportsNfcRead": false,
         "supportsNfcHce": false,
       ])
     case "updateBootstrapPayload":
@@ -485,20 +525,6 @@ private final class IosProximityShim: NSObject,
       result(nil)
     case "stopBleProximity":
       stopBle()
-      result(nil)
-    case "startNfcRead":
-      guard NFCNDEFReaderSession.readingAvailable else {
-        result(FlutterError(code: "NFC_OFF", message: "NFC reading unavailable", details: nil))
-        return
-      }
-      let session = NFCNDEFReaderSession(delegate: self, queue: nil, invalidateAfterFirstRead: true)
-      session.alertMessage = "Hold your iPhone near an Android device or Near Share tag."
-      session.begin()
-      nfcSession = session
-      result(nil)
-    case "stopNfcRead":
-      nfcSession?.invalidate()
-      nfcSession = nil
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
@@ -611,26 +637,5 @@ private final class IosProximityShim: NSObject,
       }
     }
     centralManager?.cancelPeripheralConnection(peripheral)
-  }
-
-  func readerSession(_ session: NFCNDEFReaderSession, didInvalidateWithError error: Error) {
-    nfcSession = nil
-  }
-
-  func readerSession(_ session: NFCNDEFReaderSession, didDetectNDEFs messages: [NFCNDEFMessage]) {
-    for msg in messages {
-      for record in msg.records {
-        if String(data: record.type, encoding: .utf8) == "application/vnd.nearshare.pair" {
-          let payload = record.payload
-          DispatchQueue.main.async {
-            self.channel.invokeMethod(
-              "onBootstrapReceived",
-              arguments: ["cbor": FlutterStandardTypedData(bytes: payload), "source": "nfc"]
-            )
-          }
-          return
-        }
-      }
-    }
   }
 }

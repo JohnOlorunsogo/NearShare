@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:android_file_picker/android_file_picker.dart';
 import 'package:file_picker/file_picker.dart';
@@ -18,6 +19,7 @@ import '../../../core/ui/app_icons.dart';
 import '../../../core/ui/app_layout.dart';
 import '../../../core/ui/app_motion.dart';
 import '../../../core/ui/wave_field.dart';
+import '../../pairing/presentation/pair_link_dialog.dart';
 
 /// Home: who is nearby, and what to send them.
 class NearbyScreen extends ConsumerWidget {
@@ -122,8 +124,8 @@ class NearbyScreen extends ConsumerWidget {
     try {
       await work.run(FileWork.preparing, () async {
         if (shared.isNotEmpty) {
-          await engine.sendFds(peer, shared);
-          ref.read(pendingShareItemsProvider.notifier).markSent();
+          await engine.sendStaged(peer, shared);
+          ref.read(pendingShareItemsProvider.notifier).clear();
         } else {
           var files = ref.read(stagedFilesProvider);
           if (files.isEmpty) {
@@ -429,11 +431,10 @@ class _Tray extends ConsumerWidget {
     final work = ref.watch(fileWorkProvider);
 
     if (shared.isNotEmpty) {
-      final bytes = shared.fold<int>(0, (n, i) => n + i.size);
       return _TrayPanel(
-        title: _title(shared.length, formatBytes(bytes)),
+        title: _title(shared),
         work: work,
-        onClear: () => ref.read(pendingShareItemsProvider.notifier).discard(),
+        onClear: () => ref.read(pendingShareItemsProvider.notifier).clear(),
         rows: [
           for (final f in shared.take(_visible))
             FileRow(name: f.name, size: f.size),
@@ -443,12 +444,8 @@ class _Tray extends ConsumerWidget {
     }
 
     if (staged.isNotEmpty) {
-      final sizes = staged.map((f) => f.size);
-      final bytes = sizes.contains(null)
-          ? null
-          : sizes.nonNulls.fold<int>(0, (a, b) => a + b);
       return _TrayPanel(
-        title: _title(staged.length, bytes == null ? null : formatBytes(bytes)),
+        title: _title(staged),
         work: work,
         onClear: () => ref.read(stagedFilesProvider.notifier).clear(),
         rows: [
@@ -493,9 +490,14 @@ class _Tray extends ConsumerWidget {
     );
   }
 
-  static String _title(int count, [String? size]) {
-    final files = '$count ${count == 1 ? 'item' : 'items'} ready';
-    return size == null ? files : '$files, $size';
+  /// How many files there are, and their size if all sizes are known.
+  static String _title(List<StagedFile> files) {
+    final count = files.length;
+    final ready = '$count ${count == 1 ? 'item' : 'items'} ready';
+    final sizes = files.map((f) => f.size);
+    if (sizes.contains(null)) return ready;
+    final bytes = sizes.nonNulls.fold<int>(0, (a, b) => a + b);
+    return '$ready, ${formatBytes(bytes)}';
   }
 
   static Widget _more(TextTheme text, int n) => Padding(
@@ -780,6 +782,7 @@ class _ProximityControlsState extends ConsumerState<_ProximityControls> {
   late final ProximityShim _shim;
   ProximityCapabilities _caps = const ProximityCapabilities.none();
   bool _searching = false;
+  bool _asking = false;
 
   @override
   void initState() {
@@ -788,9 +791,10 @@ class _ProximityControlsState extends ConsumerState<_ProximityControls> {
       ..onBleScanStopped = () {
         if (mounted) setState(() => _searching = false);
       }
-      ..onPeerDiscovered = (name, _) {
+      ..onPeerDiscovered = (name) {
         if (mounted) showNotice(context, 'Found $name');
-      };
+      }
+      ..onNfcRead = _askAboutNfc;
     _loadCaps();
   }
 
@@ -798,7 +802,8 @@ class _ProximityControlsState extends ConsumerState<_ProximityControls> {
   void dispose() {
     _shim
       ..onBleScanStopped = null
-      ..onPeerDiscovered = null;
+      ..onPeerDiscovered = null
+      ..onNfcRead = null;
     if (_searching) _shim.stopBleProximity();
     super.dispose();
   }
@@ -821,6 +826,32 @@ class _ProximityControlsState extends ConsumerState<_ProximityControls> {
     await (start ? _shim.startBleProximity() : _shim.stopBleProximity());
     if (mounted) setState(() => _searching = start);
   });
+
+  /// Pairs with what was tapped only if the user recognises it.
+  Future<void> _askAboutNfc(Uint8List cbor) async {
+    if (!mounted || _asking) return;
+    _asking = true;
+    try {
+      await _run(() async {
+        final repo = ref.read(engineRepositoryProvider);
+        final preview = await repo.previewProximityBootstrap(cbor);
+        if (!mounted) return;
+        final agreed = await showDialog<bool>(
+          context: context,
+          builder: (_) => PairLinkDialog(preview: preview, viaNfc: true),
+        );
+        if (agreed != true) return;
+        final outcome = await repo.ingestProximityBootstrap(
+          cbor: cbor,
+          trust: true,
+        );
+        ref.invalidate(knownDevicesProvider);
+        if (mounted) showNotice(context, 'Paired with ${outcome.peer.name}');
+      });
+    } finally {
+      _asking = false;
+    }
+  }
 
   Future<void> _tapNfc() => _run(() async {
     await _shim.startNfcRead();

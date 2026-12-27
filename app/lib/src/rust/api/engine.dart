@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `current_engine`, `empty`, `engine_slot`, `map_event`, `status_str`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`, `from`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `current_engine`, `empty`, `engine_slot`, `map_event`, `send_id`, `status_str`, `unix_now`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`, `from`, `from`, `from`, `from`
 
 ProximityConstantsDto proximityConstants() =>
     RustLib.instance.api.crateApiEngineProximityConstants();
@@ -45,9 +45,11 @@ Future<List<PeerDto>> nearbyPeers() =>
 Future<String> sendFiles({
   required String peerId,
   required List<String> filePaths,
+  String? resumeId,
 }) => RustLib.instance.api.crateApiEngineSendFiles(
   peerId: peerId,
   filePaths: filePaths,
+  resumeId: resumeId,
 );
 
 Future<void> confirmSas({
@@ -71,6 +73,12 @@ Future<void> cancelTransfer({required String transferId}) =>
 
 Future<List<TransferRecordDto>> getHistory({required int limit}) =>
     RustLib.instance.api.crateApiEngineGetHistory(limit: limit);
+
+Future<void> clearHistory() =>
+    RustLib.instance.api.crateApiEngineClearHistory();
+
+Future<void> forgetDevice({required String deviceId}) =>
+    RustLib.instance.api.crateApiEngineForgetDevice(deviceId: deviceId);
 
 Future<List<KnownDeviceDto>> getDevices() =>
     RustLib.instance.api.crateApiEngineGetDevices();
@@ -109,6 +117,11 @@ Future<PeerDto> pairFromQr({required String uri, required bool trust}) =>
 Future<PairingPreviewDto> previewPairingUri({required String uri}) =>
     RustLib.instance.api.crateApiEnginePreviewPairingUri(uri: uri);
 
+/// Read what a nearby device or tag sent, without pairing, trusting or saving anything.
+Future<PairingPreviewDto> previewProximityBootstrap({
+  required List<int> cbor,
+}) => RustLib.instance.api.crateApiEnginePreviewProximityBootstrap(cbor: cbor);
+
 Future<QrPairOutcomeDto> pairFromQrDetailed({
   required String uri,
   required bool trust,
@@ -136,7 +149,12 @@ Future<PeerDto> pairWithPin({
 Future<String> sendFds({
   required String peerId,
   required List<FdItemDto> fds,
-}) => RustLib.instance.api.crateApiEngineSendFds(peerId: peerId, fds: fds);
+  String? resumeId,
+}) => RustLib.instance.api.crateApiEngineSendFds(
+  peerId: peerId,
+  fds: fds,
+  resumeId: resumeId,
+);
 
 Future<void> setDeviceName({required String name}) =>
     RustLib.instance.api.crateApiEngineSetDeviceName(name: name);
@@ -197,6 +215,7 @@ class EngineEventDto {
   final String? sessionId;
   final String? sasCode;
   final bool? isInitiator;
+  final bool isSend;
   final String? transferId;
   final List<FileMetaDto> files;
   final BigInt totalBytes;
@@ -216,6 +235,7 @@ class EngineEventDto {
     this.sessionId,
     this.sasCode,
     this.isInitiator,
+    required this.isSend,
     this.transferId,
     required this.files,
     required this.totalBytes,
@@ -237,6 +257,7 @@ class EngineEventDto {
       sessionId.hashCode ^
       sasCode.hashCode ^
       isInitiator.hashCode ^
+      isSend.hashCode ^
       transferId.hashCode ^
       files.hashCode ^
       totalBytes.hashCode ^
@@ -260,6 +281,7 @@ class EngineEventDto {
           sessionId == other.sessionId &&
           sasCode == other.sasCode &&
           isInitiator == other.isInitiator &&
+          isSend == other.isSend &&
           transferId == other.transferId &&
           files == other.files &&
           totalBytes == other.totalBytes &&
@@ -278,6 +300,7 @@ enum EngineEventKind {
   peerLost,
   sasRequired,
   incomingOffer,
+  transferStarted,
   transferProgress,
   transferFinished,
   peerPaired,

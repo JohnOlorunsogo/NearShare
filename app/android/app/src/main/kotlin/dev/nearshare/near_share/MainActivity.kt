@@ -1,7 +1,6 @@
 package dev.nearshare.near_share
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -30,7 +29,7 @@ class MainActivity : FlutterActivity() {
     private var shareChannel: MethodChannel? = null
     private var systemChannel: MethodChannel? = null
     private var pendingPairLink: String? = null
-    private var initialSharedFds: List<Map<String, Any>>? = null
+    private var pendingShare: List<Map<String, Any?>> = emptyList()
     private var directLinkController: DirectLinkController? = null
     private var proximityController: ProximityController? = null
     private var saveFolderController: SaveFolderController? = null
@@ -156,10 +155,10 @@ class MainActivity : FlutterActivity() {
         ).apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "consumeInitialSharedFds" -> {
-                        val pending = initialSharedFds
-                        initialSharedFds = null
-                        result.success(pending ?: emptyList<Map<String, Any>>())
+                    "takeShared" -> {
+                        val shared = pendingShare
+                        pendingShare = emptyList()
+                        result.success(shared)
                     }
 
                     "folderName" -> {
@@ -224,14 +223,9 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
-        intent?.let { capturePairLink(it) }
-
-        // Capture any cold-launch ACTION_SEND / ACTION_SEND_MULTIPLE intent.
-        intent?.let { incoming ->
-            val fds = extractSharedFds(incoming)
-            if (fds.isNotEmpty()) {
-                initialSharedFds = fds
-            }
+        intent?.let {
+            capturePairLink(it)
+            captureShare(it)
         }
     }
 
@@ -241,9 +235,8 @@ class MainActivity : FlutterActivity() {
         if (capturePairLink(intent)) {
             systemChannel?.invokeMethod("onPairLink", null)
         }
-        val fds = extractSharedFds(intent)
-        if (fds.isNotEmpty()) {
-            shareChannel?.invokeMethod("onSharedFds", fds)
+        if (captureShare(intent)) {
+            shareChannel?.invokeMethod("onShared", null)
         }
     }
 
@@ -265,49 +258,42 @@ class MainActivity : FlutterActivity() {
 
     /** Keeps a `nearshare://pair` link until Dart asks for it. */
     private fun capturePairLink(intent: Intent): Boolean {
-        // Reopening from Recents repeats the old intent; that is not a new link.
-        val replayed = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-        if (intent.action != Intent.ACTION_VIEW || replayed) return false
+        if (intent.action != Intent.ACTION_VIEW || isReplayed(intent)) return false
         pendingPairLink = intent.dataString ?: return false
         return true
     }
 
-    // detachFd hands each file to the engine, which closes it.
-    @SuppressLint("Recycle")
-    private fun extractSharedFds(intent: Intent): List<Map<String, Any>> {
-        val uris = mutableListOf<Uri>()
-        when (intent.action) {
-            Intent.ACTION_SEND -> {
-                getParcelableExtraCompat(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let {
-                    uris.add(it)
-                }
-            }
+    /**
+     * Keeps the files of a share until Dart asks for them. They are opened when
+     * they are sent, which can be slow for files that are in the cloud.
+     */
+    private fun captureShare(intent: Intent): Boolean {
+        if (isReplayed(intent)) return false
+        val uris = when (intent.action) {
+            Intent.ACTION_SEND ->
+                listOfNotNull(
+                    getParcelableExtraCompat(intent, Intent.EXTRA_STREAM, Uri::class.java),
+                )
 
-            Intent.ACTION_SEND_MULTIPLE -> {
+            Intent.ACTION_SEND_MULTIPLE ->
                 getParcelableArrayListExtraCompat(intent, Intent.EXTRA_STREAM, Uri::class.java)
-                    ?.let { uris.addAll(it) }
-            }
-        }
+                    .orEmpty()
 
-        val items = mutableListOf<Map<String, Any>>()
-        for (uri in uris) {
-            val (name, size) = queryDisplayNameAndSize(uri)
-            val pfd = try {
-                contentResolver.openFileDescriptor(uri, "r")
-            } catch (_: Exception) {
-                null
-            } ?: continue
-            val detachedFd = pfd.detachFd()
-            items.add(
-                mapOf(
-                    "fd" to detachedFd,
-                    "name" to name,
-                    "size" to size,
-                ),
-            )
+            else -> emptyList()
         }
-        return items
+        // Another app must not be able to name this app's own files.
+        val shared = uris.filter { it.scheme == "content" && it.authority?.startsWith(packageName) != true }
+        if (shared.isEmpty()) return false
+        pendingShare = shared.map {
+            val (name, size) = queryDisplayNameAndSize(it)
+            mapOf("location" to it.toString(), "name" to name, "size" to size)
+        }
+        return true
     }
+
+    /** Reopening from Recents repeats the old intent, which is nothing new. */
+    private fun isReplayed(intent: Intent): Boolean =
+        intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
 
     /** A file ready for the engine. [relPath] is set for files inside a folder. */
     private class OpenedFile(
@@ -361,18 +347,26 @@ class MainActivity : FlutterActivity() {
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folderId)
             val cursor = contentResolver.query(children, columns, null, null, null)
                 ?: throw IOException("Cannot read $folderPath")
+            val files = mutableListOf<Pair<String, String>>()
+            val subfolders = mutableListOf<Pair<String, String>>()
             cursor.use {
                 while (it.moveToNext()) {
-                    val id = it.getString(0)
-                    val name = it.getString(1) ?: continue
-                    val path = "$folderPath/$name"
+                    val entry = it.getString(0) to (it.getString(1) ?: continue)
                     if (it.getString(2) == Document.MIME_TYPE_DIR) {
-                        folders.add(id to path)
+                        subfolders.add(entry)
                     } else if (it.getInt(3) and Document.FLAG_VIRTUAL_DOCUMENT == 0) {
-                        val file = DocumentsContract.buildDocumentUriUsingTree(tree, id)
-                        into.add(OpenedFile(openSeekable(file), name, path))
+                        files.add(entry)
                     }
                 }
+            }
+            // Resuming needs the same order every time, which providers do not
+            // promise.
+            for ((id, name) in files.sortedWith(compareBy({ it.second }, { it.first }))) {
+                val file = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                into.add(OpenedFile(openSeekable(file), name, "$folderPath/$name"))
+            }
+            for ((id, name) in subfolders.sortedWith(compareBy({ it.second }, { it.first }))) {
+                folders.add(id to "$folderPath/$name")
             }
         }
     }
@@ -402,9 +396,9 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun queryDisplayNameAndSize(uri: Uri): Pair<String, Long> {
+    private fun queryDisplayNameAndSize(uri: Uri): Pair<String, Long?> {
         var name = uri.lastPathSegment ?: "shared_file"
-        var size = 0L
+        var size: Long? = null
         try {
             contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {

@@ -28,7 +28,7 @@ class ProximityCapabilities {
 }
 
 /// Platform channel bridge to Android (`ProximityController` + `NearShareHceService`)
-/// and iOS (`IosProximityShim` CoreBluetooth + CoreNFC + thermalState).
+/// and iOS (`IosProximityShim` CoreBluetooth + thermalState).
 class ProximityShim {
   ProximityShim(this._repo);
 
@@ -37,7 +37,11 @@ class ProximityShim {
   final _log = Logger('ProximityShim');
 
   VoidCallback? onBleScanStopped;
-  void Function(String peerName, String source)? onPeerDiscovered;
+  void Function(String peerName)? onPeerDiscovered;
+
+  /// Called with what an NFC tag or device said. Anyone can leave a tag
+  /// somewhere, so nothing is paired until the user agrees.
+  void Function(Uint8List cbor)? onNfcRead;
 
   void attachHandlers() {
     _channel.setMethodCallHandler((call) async {
@@ -45,16 +49,15 @@ class ProximityShim {
         case 'onBootstrapReceived':
           final args = Map<String, dynamic>.from(call.arguments as Map);
           final bytes = args['cbor'] as Uint8List;
-          final source = (args['source'] as String?) ?? 'proximity';
+          if (args['source'] == 'nfc') {
+            onNfcRead?.call(bytes);
+            return null;
+          }
           try {
-            final outcome = await _repo.ingestProximityBootstrap(
-              cbor: bytes,
-              // NFC requires physical contact (<4cm), safe to trust; BLE still uses SAS.
-              trust: source == 'nfc',
-            );
-            onPeerDiscovered?.call(outcome.peer.name, source);
+            final outcome = await _repo.ingestProximityBootstrap(cbor: bytes);
+            onPeerDiscovered?.call(outcome.peer.name);
           } catch (e) {
-            _log.warning('Failed to ingest $source bootstrap: $e');
+            _log.warning('Failed to read a Bluetooth device: $e');
           }
         case 'onBatteryTempChanged':
           final args = Map<String, dynamic>.from(call.arguments as Map);

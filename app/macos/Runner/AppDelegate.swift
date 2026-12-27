@@ -110,6 +110,9 @@ final class PairLinkInbox {
     self.channel = channel
     channel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
+      case "setTransferring":
+        TransferKeeper.shared.set((call.arguments as? [String: Any])?["on"] as? Bool ?? false)
+        result(nil)
       case "takePairLink":
         result(self?.pending)
         self?.pending = nil
@@ -123,5 +126,20 @@ final class PairLinkInbox {
     guard url.scheme?.lowercased() == "nearshare" else { return }
     pending = url.absoluteString
     channel?.invokeMethod("onPairLink", arguments: nil)
+  }
+}
+
+/// Keeps the Mac from going to sleep by itself while files move.
+final class TransferKeeper {
+  static let shared = TransferKeeper()
+
+  private var activity: NSObjectProtocol?
+
+  func set(_ on: Bool) {
+    if let activity { ProcessInfo.processInfo.endActivity(activity) }
+    activity = on
+      ? ProcessInfo.processInfo.beginActivity(
+        options: .userInitiated, reason: "Transferring files")
+      : nil
   }
 }
