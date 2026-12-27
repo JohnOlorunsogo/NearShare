@@ -1,0 +1,8 @@
+# Read by `cargo audit` when it runs from the repository root.
+[advisories]
+ignore = [
+    # curve25519-dalek 4.1 is only affected when built with nightly Rust for a
+    # CPU with AVX-512. Near Share is built with stable Rust. Remove this once
+    # there is a stable spake2 release that uses curve25519-dalek 5.
+    "RUSTSEC-2026-0620",
+]
