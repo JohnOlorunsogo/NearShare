@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:android_file_picker/android_file_picker.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -18,7 +18,7 @@ import '../../../core/ui/app_components.dart';
 import '../../../core/ui/app_icons.dart';
 import '../../../core/ui/app_layout.dart';
 import '../../../core/ui/app_motion.dart';
-import '../../../core/ui/wave_field.dart';
+import '../../../core/ui/radar_scope.dart';
 import '../../pairing/presentation/pair_link_dialog.dart';
 
 /// Home: who is nearby, and what to send them.
@@ -31,6 +31,7 @@ class NearbyScreen extends ConsumerWidget {
         .watch(engineUiProvider.select((s) => s.peers))
         .values
         .toList(growable: false);
+    final c = context.colors;
     final busy = ref.watch(fileWorkProvider) != FileWork.none;
     final send = busy ? null : (Peer peer) => _send(context, ref, peer);
 
@@ -60,6 +61,7 @@ class NearbyScreen extends ConsumerWidget {
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(AppRadius.sheet),
                       child: _Stage(
+                        ground: Color.lerp(c.canvas, c.surface, 0.55)!,
                         peers: peers,
                         onSend: send,
                         headerPadding: EdgeInsets.fromLTRB(
@@ -91,11 +93,11 @@ class NearbyScreen extends ConsumerWidget {
                 SizedBox(
                   height:
                       safe.top +
-                      math.min(480, constraints.maxWidth * 1.05).toDouble(),
+                      math.min(520, constraints.maxWidth * 1.14).toDouble(),
                   child: _Stage(
+                    ground: c.canvas,
                     peers: peers,
                     onSend: send,
-                    blendsIntoPage: true,
                     headerPadding: EdgeInsets.fromLTRB(
                       gutter,
                       safe.top + 12,
@@ -162,22 +164,23 @@ Future<List<StagedFile>> _pickFiles() async {
   ];
 }
 
-/// The wave field with this device in the middle and others around it.
+/// The radar with this device in the middle and others around it.
 class _Stage extends ConsumerStatefulWidget {
   const _Stage({
     required this.peers,
     required this.onSend,
     required this.headerPadding,
-    this.blendsIntoPage = false,
+    required this.ground,
   });
 
-  /// Fades the bottom edge into the page instead of ending in a clean edge.
-  final bool blendsIntoPage;
   final List<Peer> peers;
 
   /// Null while files are being added or prepared.
   final ValueChanged<Peer>? onSend;
   final EdgeInsets headerPadding;
+
+  /// The colour behind the radar.
+  final Color ground;
 
   @override
   ConsumerState<_Stage> createState() => _StageState();
@@ -189,20 +192,22 @@ class _StageState extends ConsumerState<_Stage> {
   /// Evenly spread slots, filled so that few devices still look balanced.
   static const _angles = [-32.0, 212.0, 90.0, 148.0, 32.0, 270.0];
 
-  static Offset _slot(int i) {
-    final a = _angles[i] * math.pi / 180;
-    return Offset(0.5 + 0.35 * math.cos(a), 0.57 + 0.27 * math.sin(a));
-  }
+  /// From the centre of the radar, as a fraction of its radius. Wider than
+  /// tall, since names need room at the sides and below.
+  static Offset _slot(int i) =>
+      Offset.fromDirection(_angles[i] * math.pi / 180).scale(0.76, 0.66);
+
+  /// Room for the title above the radar.
+  static const _headerHeight = 88.0;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final ground = Color.lerp(c.canvas, c.surface, 0.55)!;
     final boot = ref.watch(engineBootstrapProvider);
     final name = ref.watch(
       appSettingsProvider.select((s) => s.value?.deviceName ?? ''),
     );
-    final shown = widget.peers.take(WaveField.maxPeers).toList();
+    final shown = widget.peers.take(_angles.length).toList();
     final hidden = widget.peers.length - shown.length;
     final status = switch (boot) {
       AsyncData() when name.isNotEmpty => 'Visible as $name',
@@ -211,58 +216,48 @@ class _StageState extends ConsumerState<_Stage> {
     };
 
     return ColoredBox(
-      color: ground,
+      color: widget.ground,
       child: LayoutBuilder(
         builder: (context, box) {
+          final top = widget.headerPadding.top + _headerHeight;
+          final radius = math.max(
+            0.0,
+            math.min(box.maxWidth - 32, box.maxHeight - top - 16) / 2,
+          );
+          final centre = Offset(
+            box.maxWidth / 2,
+            (top + box.maxHeight - 16) / 2,
+          );
           Widget at(Offset p, double width, double lift, Widget child) =>
               Positioned(
-                left: p.dx * box.maxWidth - width / 2,
-                top: p.dy * box.maxHeight - lift,
+                left: centre.dx + p.dx * radius - width / 2,
+                top: centre.dy + p.dy * radius - lift,
                 width: width,
                 child: child,
               );
 
           return Stack(
             children: [
-              Positioned.fill(
-                child: WaveField(
-                  self: const Offset(0.5, 0.57),
-                  peers: [for (var i = 0; i < shown.length; i++) _slot(i)],
-                  spacing: math.max(18, box.maxHeight / 26),
+              Positioned.fromRect(
+                rect: Rect.fromCircle(center: centre, radius: radius),
+                child: RadarScope(
+                  blips: [for (var i = 0; i < shown.length; i++) _slot(i)],
                   replay: (_pulse, shown.map((p) => p.id).join()),
                 ),
               ),
-              if (widget.blendsIntoPage)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: 64,
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.bottomCenter,
-                          end: Alignment.topCenter,
-                          colors: [c.canvas, c.canvas.withValues(alpha: 0)],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
               at(
-                const Offset(0.5, 0.57),
-                72,
-                36,
+                Offset.zero,
+                64,
+                32,
                 Center(
                   child: IconDisc(
-                    size: 72,
+                    size: 64,
                     background: c.self,
                     child: ColorFiltered(
                       colorFilter: ColorFilter.mode(c.onSelf, BlendMode.srcIn),
                       child: ThemedSvg.device(
-                        Platform.operatingSystem,
-                        size: 36,
+                        defaultTargetPlatform.name,
+                        size: 32,
                       ),
                     ),
                   ),
@@ -281,25 +276,6 @@ class _StageState extends ConsumerState<_Stage> {
                     },
                   ),
                 ),
-              // Quiets the waves behind the title.
-              Positioned(
-                left: 0,
-                right: 0,
-                top: 0,
-                height: widget.headerPadding.top + 96,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        stops: const [0.4, 1],
-                        colors: [ground, ground.withValues(alpha: 0)],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
               Padding(
                 padding: widget.headerPadding,
                 child: PageHeader(
@@ -330,7 +306,7 @@ class _StageState extends ConsumerState<_Stage> {
   }
 }
 
-/// Text that stays legible on top of the waves.
+/// Text that stays legible on top of the radar.
 class _Caption extends StatelessWidget {
   const _Caption(this.label, {this.style});
 
@@ -672,11 +648,14 @@ class _DeviceList extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const MotionClip(
-              assetPath: AppAssets.animRadar,
-              width: 52,
-              height: 52,
-              restProgress: 0.4,
+            IconDisc(
+              size: 52,
+              background: context.colors.selfSoft,
+              child: Icon(
+                AppIcons.nearby,
+                size: 26,
+                color: context.colors.self,
+              ),
             ),
             const SizedBox(width: 16),
             Expanded(

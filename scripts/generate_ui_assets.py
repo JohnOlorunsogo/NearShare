@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Generates every Near Share brand mark, icon, illustration and animation.
 
-The visual idea: two nearby devices are two wave sources. This device is always
-"ion" (cool), other devices are always "ember" (warm), and a transfer is where
-their waves meet.
+The visual idea: this device is always "ion" (cool) and other devices are always
+"ember" (warm). Looking for devices is a radar with this device in the middle. A
+transfer is two wave sources whose waves meet.
 
 Icons and illustrations are drawn with the palette keys below. The app swaps
 those keys for the active theme's colours (see `ThemedSvg`), so one file works
@@ -177,13 +177,57 @@ def waves(cx, cy, color, start, step, count, peak=0.9, width=1.6):
     )
 
 
-def illustrations():
-    alone = waves(160, 100, ION, 22, 13, 11) + dot(160, 100, 11, ION)
-    alone += "".join(
-        f'<circle cx="{x}" cy="{y}" r="9" fill="none" stroke="{INK}" stroke-opacity="0.5" '
-        'stroke-width="1.8" stroke-dasharray="3.500 4.500" stroke-linecap="round"/>'
-        for x, y in ((62, 54), (268, 72), (236, 164))
+def radar(cx, cy, r, beam):
+    """The app's radar (see radar_scope.dart). `beam` is its angle in degrees."""
+
+    def at(a, radius):
+        a = math.radians(a)
+        return f"{cx + radius * math.cos(a):.2f} {cy + radius * math.sin(a):.2f}"
+
+    face = r * 0.92
+    out = dot(cx, cy, r, ION, 0.16)
+    out += "".join(dot(cx, cy, round(face * n / 4, 2), ION, 0.09) for n in (4, 3, 2, 1))
+    # SVG has no sweep gradient, so thin wedges make up the fading trail. Without
+    # crisp edges, a seam would show between them.
+    trail, wedges = 122, 122
+    step = trail / wedges
+    out += '<g shape-rendering="crispEdges">'
+    for i in range(wedges):
+        a = beam - trail + i * step
+        out += (
+            f'<path d="M{cx} {cy}L{at(a, face)}A{face:.2f} {face:.2f} 0 0 1 {at(a + step, face)}z" '
+            f'fill="{ION}" fill-opacity="{0.6 * ((i + 1) / wedges) ** 2.2:.3f}"/>'
+        )
+    out += "</g>"
+    out += (
+        f'<path d="M{cx} {cy}L{at(beam, face)}" stroke="{ION}" '
+        f'stroke-width="{r * 0.017:.2f}" stroke-linecap="round"/>'
     )
+    for a in range(0, 360, 6):
+        major = a % 30 == 0
+        out += (
+            f'<path d="M{at(a, r * 0.978)}L{at(a, r * (0.94 if major else 0.957))}" '
+            f'stroke="{INK}" stroke-opacity="0.6" stroke-linecap="round" '
+            f'stroke-width="{r * (0.012 if major else 0.006):.2f}"/>'
+        )
+    return out
+
+
+def blip(x, y, r, glow):
+    """Another device on the radar. `glow` is how recently the beam passed."""
+    name = f"glow-{x}-{y}"
+    halo = (
+        f'<radialGradient id="{name}"><stop offset="0.35" stop-color="{EMBER}" '
+        f'stop-opacity="{0.6 * glow:.2f}"/><stop offset="1" stop-color="{EMBER}" '
+        f'stop-opacity="0"/></radialGradient>'
+        f'<circle cx="{x}" cy="{y}" r="{r * 2.7:.1f}" fill="url(#{name})"/>'
+    )
+    return halo + dot(x, y, r, EMBER)
+
+
+def illustrations():
+    alone = radar(160, 100, 88, -52) + dot(160, 100, 11, ION)
+    alone += blip(194, 47, 6, 1) + blip(104, 74, 6, 0.5) + blip(182, 154, 6, 0.3)
 
     transfer = waves(84, 100, ION, 20, 12, 12) + waves(236, 100, EMBER, 20, 12, 12)
     transfer += "".join(
@@ -308,9 +352,6 @@ def lottie(name, w, h, op, layers):
 def animations():
     # Mid-tone versions that stay readable on both themes.
     ion, ember, trust = "#2F97EE", "#F07A3C", "#2FB877"
-    scan = [l_dot(1, 30, ion, 120, [100, 100])] + [
-        l_wave(2 + i, 180, ion, 120, [100, 100], i * 24, i * 24 + 72) for i in range(3)
-    ]
     beam = [l_dot(1, 24, ion, 90, [24, 40]), l_dot(2, 24, ember, 90, [216, 40])]
     for i in range(4):
         t0 = i * 12
@@ -345,7 +386,6 @@ def animations():
         for i in range(2)
     ]
     return {
-        "radar_scan": lottie("scan", 200, 200, 120, scan),
         "transfer_beam": lottie("beam", 240, 80, 90, beam),
         "sas_shield_lock": lottie("match", 160, 160, 100, match),
         "hotspot_beacon": lottie("beacon", 160, 160, 110, beacon),
@@ -357,12 +397,17 @@ def animations():
 
 def feature_graphic():
     body = f'<rect width="1024" height="500" fill="{FIELD}"/>'
-    body += waves(300, 250, ION, 60, 26, 26, 0.85, 3) + waves(724, 250, EMBER, 60, 26, 26, 0.85, 3)
-    body += dot(300, 250, 34, ION) + dot(724, 250, 34, EMBER)
-    body += "".join(
-        rect(x - s / 2, 250 - s / 2, s, s, s * 0.28, fill("#FFFFFF"))
-        for x, s in ((410, 20), (466, 28), (534, 36), (612, 44))
-    )
+    # Bigger than the picture, so the dial fills it from side to side.
+    cx, cy = 512, 270
+    px, py = 830, 128
+    beam = math.degrees(math.atan2(py - cy, px - cx))
+    body += radar(cx, cy, 540, beam + 3)
+    body += blip(226, 150, 28, 0.5) + blip(664, 428, 24, 0.25) + blip(px, py, 34, 1)
+    # Files on their way to the device that the beam has just passed.
+    for t, s in ((0.24, 20), (0.38, 28), (0.54, 36), (0.71, 44)):
+        x, y = cx + (px - cx) * t, cy + (py - cy) * t
+        body += rect(round(x - s / 2, 1), round(y - s / 2, 1), s, s, s * 0.28, fill("#FFFFFF"))
+    body += dot(cx, cy, 40, ION)
     return svg(1024, 500, body)
 
 

@@ -16,7 +16,7 @@ import 'package:near_share/core/ui/app_components.dart';
 import 'package:near_share/core/ui/app_icons.dart';
 import 'package:near_share/core/ui/app_layout.dart';
 import 'package:near_share/core/ui/app_motion.dart';
-import 'package:near_share/core/ui/wave_field.dart';
+import 'package:near_share/core/ui/radar_scope.dart';
 import 'package:near_share/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -176,7 +176,6 @@ void main() {
   group('Assets', () {
     testWidgets('animations parse', (tester) async {
       for (final path in const [
-        AppAssets.animRadar,
         AppAssets.animTransferBeam,
         AppAssets.animShieldLock,
         AppAssets.animHotspotBeacon,
@@ -290,7 +289,7 @@ void main() {
       final history = tester.getCenter(find.text('History'));
       expect(settings.dx, moreOrLessEquals(history.dx, epsilon: 1));
       expect(settings.dy, greaterThan(history.dy));
-      expect(tester.getSize(find.byType(WaveField)).height, greaterThan(700));
+      expect(tester.getSize(find.byType(RadarScope)).height, greaterThan(600));
     });
 
     testWidgets('large text, small screens, and reduced motion fit', (
@@ -586,7 +585,7 @@ void main() {
     testWidgets('staged files go to the chosen device', (tester) async {
       final fake = FakeEngineRepository(initialPeers: const [_pixel]);
       await start(tester, app(fake), size: phone);
-      expect(find.byType(WaveField), findsOneWidget);
+      expect(find.byType(RadarScope), findsOneWidget);
 
       container(tester).read(stagedFilesProvider.notifier).add([
         for (final path in ['/tmp/a.png', '/tmp/a.png', '/tmp/b.zip'])
@@ -819,6 +818,24 @@ void main() {
     fake.emit(_sas('s2', 'Pixel 9 Pro'));
     await tester.pumpAndSettle();
     expect(find.text('Do these codes match?'), findsOneWidget);
+  });
+
+  testWidgets('the radar sweeps, rests, and sweeps again on request', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      app(FakeEngineRepository(initialPeers: const [_pixel])),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.hasRunningAnimations, isTrue);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Send out a new signal'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    expect(tester.hasRunningAnimations, isTrue);
+    await tester.pumpAndSettle();
+    expect(tester.hasRunningAnimations, isFalse);
   });
 
   group('Resuming', () {
@@ -1268,7 +1285,10 @@ void main() {
       expect(fake.proximityTrust, isEmpty);
 
       await tap();
-      await tapText(tester, 'Pair and trust');
+      await tester.tap(find.text('Pair and trust'));
+      // The radar sweeps for longer than the message stays.
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
       expect(fake.proximityTrust, [true]);
       expect(find.text('Paired with BLE Peer'), findsOneWidget);
     });

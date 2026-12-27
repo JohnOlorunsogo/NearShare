@@ -89,7 +89,10 @@ void main() {
       expect(find.text('Pair with QR Peer?'), findsOneWidget);
       expect(repo.paired, isEmpty);
 
-      await tapText(tester, 'Pair and trust');
+      await tester.tap(find.text('Pair and trust'));
+      // The radar sweeps for longer than the message stays.
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
       expect(repo.paired, [(_link, true)]);
       expect(find.text('Paired with QR Peer'), findsOneWidget);
       expect(find.text('Pair a device'), findsNothing);
@@ -202,7 +205,11 @@ void main() {
     testWidgets('pairs with a scanned code', (tester) async {
       await openScanner(tester);
       camera.show(_link);
-      await tester.pumpAndSettle();
+      await tester.pump();
+      // Closes both screens. The radar sweeps for longer than the message stays.
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+      }
       expect(repo.paired, [(_link, true)]);
       expect(find.text('Paired with QR Peer'), findsOneWidget);
       expect(find.byType(ScanScreen), findsNothing);
