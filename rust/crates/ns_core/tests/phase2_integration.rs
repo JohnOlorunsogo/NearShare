@@ -174,12 +174,10 @@ async fn recursive_folder_transfer_preserves_nested_structure() {
             status,
             error,
         } = next_event(&mut rx_b).await
-        {
-            if transfer_id == tid {
+            && transfer_id == tid {
                 assert_eq!(status, TransferStatus::Completed, "err: {error:?}");
                 break;
             }
-        }
     }
 
     let dl = dir_b.path().join("downloads");
@@ -233,12 +231,10 @@ async fn unix_raw_fd_streaming_sends_without_copy() {
             status,
             error,
         } = next_event(&mut rx_b).await
-        {
-            if transfer_id == tid {
+            && transfer_id == tid {
                 assert_eq!(status, TransferStatus::Completed, "err: {error:?}");
                 break;
             }
-        }
     }
 
     let recv = std::fs::read(dir_b.path().join("downloads/Album/2026/camera_roll.jpg")).unwrap();

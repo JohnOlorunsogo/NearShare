@@ -1161,15 +1161,14 @@ async fn handle_inbound_connection(
 
     // Reject if we already know this DeviceId under a different public key.
     let known = state.store.get_device(&peer_id)?;
-    if let Some(ref dev) = known {
-        if dev.pubkey != peer_pubkey {
+    if let Some(ref dev) = known
+        && dev.pubkey != peer_pubkey {
             conn.close(1u32.into(), b"key mismatch");
             return Err(EngineError::PeerKeyMismatch {
                 expected: hex::encode(dev.pubkey),
                 actual: hex::encode(peer_pubkey),
             });
         }
-    }
     let mut is_trusted = known.as_ref().is_some_and(|d| d.trusted);
 
     let (mut ctrl_send, mut ctrl_recv) = conn

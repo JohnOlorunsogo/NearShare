@@ -622,8 +622,8 @@ where
 
     // Check available disk space before accepting.
     let total_bytes: u64 = files.iter().map(|f| f.size).sum();
-    if let Ok(avail) = fs4::available_space(&download_dir) {
-        if avail < total_bytes {
+    if let Ok(avail) = fs4::available_space(&download_dir)
+        && avail < total_bytes {
             let _ = send_control(
                 &mut ctrl_send,
                 &Control::Reject {
@@ -636,7 +636,6 @@ where
                 available: avail,
             });
         }
-    }
 
     // Determine resume offsets from any existing `.nspart` files for this transfer_id.
     let existing = store.get_transfer(transfer_id)?;

@@ -60,8 +60,8 @@ class SaveFolderShim {
       final map = await _channel.invokeMapMethod<String, Object?>('choose');
       return map == null ? null : _read(map);
     }
-    final path = await FilePicker.getDirectoryPath();
-    return path == null ? null : _plain(path);
+    final uri = await FilePicker.pickDirectory();
+    return uri == null ? null : _plain(uri.toFilePath());
   }
 
   /// Finds a folder chosen earlier, or `null` if it cannot be used now.

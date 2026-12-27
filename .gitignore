@@ -2,7 +2,6 @@
 /rust/target/
 /app/rust/target/
 **/*.rs.bk
-Cargo.lock
 
 # Flutter / Dart
 .DS_Store

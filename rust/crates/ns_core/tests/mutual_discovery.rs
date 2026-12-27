@@ -48,11 +48,10 @@ async fn next_event(rx: &mut broadcast::Receiver<EngineEvent>) -> EngineEvent {
 
 async fn wait_for_peer(rx: &mut broadcast::Receiver<EngineEvent>, name: &str) -> DiscoveredPeer {
     loop {
-        if let EngineEvent::PeerFound(peer) = next_event(rx).await {
-            if peer.name == name {
+        if let EngineEvent::PeerFound(peer) = next_event(rx).await
+            && peer.name == name {
                 return peer;
             }
-        }
     }
 }
 
