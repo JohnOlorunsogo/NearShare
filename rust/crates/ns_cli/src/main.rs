@@ -142,7 +142,7 @@ async fn main() -> Result<()> {
                                 let _ = engine.respond_offer(transfer_id, true).await;
                             }
                             EngineEvent::TransferProgress { transfer_id, bytes_done, total_bytes, speed_bps, .. } => {
-                                let pct = if total_bytes > 0 { (bytes_done * 100) / total_bytes } else { 100 };
+                                let pct = (bytes_done * 100).checked_div(total_bytes).unwrap_or(100);
                                 println!("[PROGRESS] {transfer_id}: {pct}% ({bytes_done}/{total_bytes} B, {} KB/s)", speed_bps / 1024);
                             }
                             EngineEvent::TransferFinished { transfer_id, status, error } => {
@@ -246,11 +246,7 @@ async fn main() -> Result<()> {
                         speed_bps,
                         ..
                     } if transfer_id == tid => {
-                        let pct = if total_bytes > 0 {
-                            (bytes_done * 100) / total_bytes
-                        } else {
-                            100
-                        };
+                        let pct = (bytes_done * 100).checked_div(total_bytes).unwrap_or(100);
                         println!(
                             "[PROGRESS] {pct}% ({bytes_done}/{total_bytes} B, {} KB/s)",
                             speed_bps / 1024

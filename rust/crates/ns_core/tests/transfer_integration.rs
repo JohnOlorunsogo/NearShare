@@ -186,12 +186,10 @@ async fn multi_file_transfer_with_sas_and_trust_skip() {
             status,
             ..
         } = next_event(&mut rx_b).await
-        {
-            if transfer_id == tid2 {
+            && transfer_id == tid2 {
                 assert_eq!(status, TransferStatus::Completed);
                 break;
             }
-        }
     }
 
     a.shutdown().await;

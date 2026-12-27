@@ -118,11 +118,9 @@ impl Discovery for MdnsDiscovery {
             .lock()
             .expect("mdns reg lock")
             .take()
-        {
-            if let Err(e) = self.daemon.unregister(&fullname) {
+            && let Err(e) = self.daemon.unregister(&fullname) {
                 warn!(error = %e, "mdns unregister failed");
             }
-        }
         let _ = self.daemon.shutdown();
         self.fullname_to_id.lock().expect("mdns map lock").clear();
     }

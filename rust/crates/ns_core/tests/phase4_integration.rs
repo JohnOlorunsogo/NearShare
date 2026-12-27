@@ -81,12 +81,10 @@ async fn thermal_throttling_hysteresis_and_paced_transfer() {
             status,
             error,
         } = next_event(&mut rx_b).await
-        {
-            if transfer_id == tid {
+            && transfer_id == tid {
                 assert_eq!(status, TransferStatus::Completed, "err: {error:?}");
                 break;
             }
-        }
     }
 
     assert_eq!(
