@@ -7,16 +7,12 @@ import 'app_colors.dart';
 
 /// Wavefronts spreading from this device ([self]) and from other devices
 /// ([peers]). Positions are fractions of the widget's size.
-///
-/// The field moves once when it appears and again whenever [replay] changes,
-/// then rests: it is a signal that something happened, not a screensaver.
 class WaveField extends StatefulWidget {
   const WaveField({
     required this.self,
+    required this.phase,
     this.peers = const [],
     this.spacing = 22,
-    this.replay = 0,
-    this.phase,
     super.key,
   });
 
@@ -26,11 +22,8 @@ class WaveField extends StatefulWidget {
   /// Logical pixels between fronts.
   final double spacing;
 
-  /// Change this to send out a new set of waves.
-  final Object replay;
-
-  /// Drives the waves directly, in turns, instead of animating on [replay].
-  final double? phase;
+  /// How far the waves have moved, in turns.
+  final double phase;
 
   /// The shader has room for this many peers.
   static const int maxPeers = 6;
@@ -39,17 +32,11 @@ class WaveField extends StatefulWidget {
   State<WaveField> createState() => _WaveFieldState();
 }
 
-class _WaveFieldState extends State<WaveField>
-    with SingleTickerProviderStateMixin {
+class _WaveFieldState extends State<WaveField> {
   static Future<ui.FragmentProgram>? _loading;
   static ui.FragmentProgram? _program;
 
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 3200),
-  );
   ui.FragmentShader? _shader;
-  bool _started = false;
 
   @override
   void initState() {
@@ -70,31 +57,7 @@ class _WaveFieldState extends State<WaveField>
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!_started) {
-      _started = true;
-      _play();
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant WaveField oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.replay != widget.replay) _play();
-  }
-
-  void _play() {
-    if (widget.phase != null || MediaQuery.disableAnimationsOf(context)) {
-      _controller.value = 1;
-    } else {
-      _controller.forward(from: 0);
-    }
-  }
-
-  @override
   void dispose() {
-    _controller.dispose();
     _shader?.dispose();
     super.dispose();
   }
@@ -105,7 +68,6 @@ class _WaveFieldState extends State<WaveField>
       child: CustomPaint(
         size: Size.infinite,
         painter: _WavePainter(
-          animation: _controller,
           shader: _shader,
           self: widget.self,
           peers: widget.peers.take(WaveField.maxPeers).toList(growable: false),
@@ -120,35 +82,31 @@ class _WaveFieldState extends State<WaveField>
 
 class _WavePainter extends CustomPainter {
   _WavePainter({
-    required this.animation,
     required this.shader,
     required this.self,
     required this.peers,
     required this.spacing,
     required this.phase,
     required this.colors,
-  }) : super(repaint: animation);
+  });
 
-  final Animation<double> animation;
   final ui.FragmentShader? shader;
   final Offset self;
   final List<Offset> peers;
   final double spacing;
-  final double? phase;
+  final double phase;
   final AppColors colors;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final t = Curves.easeOutCubic.transform(animation.value);
-    final turns = phase ?? t * 4;
     final sources = [
       self.scale(size.width, size.height),
       for (final p in peers) p.scale(size.width, size.height),
     ];
     final s = shader;
     if (s == null) {
-      _paintRings(canvas, size, sources, t, turns);
+      _paintRings(canvas, size, sources);
       return;
     }
 
@@ -162,8 +120,7 @@ class _WavePainter extends CustomPainter {
 
     put(size.width);
     put(size.height);
-    put(turns * 2 * math.pi);
-    put(t);
+    put(phase * 2 * math.pi);
     put(spacing);
     put(sources.length.toDouble());
     putColor(colors.self);
@@ -179,20 +136,14 @@ class _WavePainter extends CustomPainter {
     canvas.drawRect(Offset.zero & size, Paint()..shader = s);
   }
 
-  void _paintRings(
-    Canvas canvas,
-    Size size,
-    List<Offset> sources,
-    double t,
-    double turns,
-  ) {
+  void _paintRings(Canvas canvas, Size size, List<Offset> sources) {
     canvas
       ..save()
       ..clipRect(Offset.zero & size);
     for (var n = 0; n < sources.length; n++) {
       final range = size.longestSide * (n == 0 ? 0.62 : 0.36);
       final color = n == 0 ? colors.self : colors.peer;
-      for (var r = (turns % 1) * spacing; r < range * t; r += spacing) {
+      for (var r = (phase % 1) * spacing; r < range; r += spacing) {
         final fade = math.pow(1 - r / range, 1.5).toDouble();
         canvas.drawCircle(
           sources[n],

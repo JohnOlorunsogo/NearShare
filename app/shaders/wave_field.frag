@@ -9,7 +9,6 @@ precision highp float;
 
 uniform vec2 uSize;
 uniform float uPhase;   // radians, advances the fronts outwards
-uniform float uReach;   // how far the fronts have travelled, 0..1
 uniform float uSpacing; // logical pixels between fronts
 uniform float uCount;
 uniform vec3 uSelf;
@@ -36,8 +35,7 @@ void main() {
     float front = smoothstep(0.93, 1.0, crest) + 0.10 * crest;
     float range = (i == 0 ? 0.62 : 0.36) * diagonal;
     float fade = pow(clamp(1.0 - d / range, 0.0, 1.0), 1.5);
-    float travelled = 1.0 - smoothstep(uReach * range - 24.0, uReach * range, d);
-    float v = front * fade * travelled * s.z;
+    float v = front * fade * s.z;
     if (i == 0) own += v; else other = max(other, v * 0.75);
   }
 
