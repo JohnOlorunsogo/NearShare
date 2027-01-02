@@ -2,8 +2,9 @@
 """Generates every Near Share brand mark, icon, illustration and animation.
 
 The visual idea: this device is always "ion" (cool) and other devices are always
-"ember" (warm). Looking for devices is a radar with this device in the middle. A
-transfer is two wave sources whose waves meet.
+"ember" (warm). Looking for devices is a radar with this device in the middle,
+and a transfer is that radar locked on to one device. In the logo, the two are
+wave sources whose waves meet.
 
 Icons and illustrations are drawn with the palette keys below. The app swaps
 those keys for the active theme's colours (see `ThemedSvg`), so one file works
@@ -177,8 +178,11 @@ def waves(cx, cy, color, start, step, count, peak=0.9, width=1.6):
     )
 
 
-def radar(cx, cy, r, beam):
-    """The app's radar (see radar_scope.dart). `beam` is its angle in degrees."""
+def radar(cx, cy, r, beam, locked=False):
+    """The app's radar (see radar_scope.dart). `beam` is its angle in degrees.
+
+    The beam leaves a trail, or if `locked` is a cone (see radar_link.dart).
+    """
 
     def at(a, radius):
         a = math.radians(a)
@@ -189,14 +193,16 @@ def radar(cx, cy, r, beam):
     out += "".join(dot(cx, cy, round(face * n / 4, 2), ION, 0.09) for n in (4, 3, 2, 1))
     # SVG has no sweep gradient, so thin wedges make up the fading trail. Without
     # crisp edges, a seam would show between them.
-    trail, wedges = 122, 122
+    trail, wedges = (40, 40) if locked else (122, 122)
     step = trail / wedges
+    first = beam - (trail / 2 if locked else trail)
     out += '<g shape-rendering="crispEdges">'
     for i in range(wedges):
-        a = beam - trail + i * step
+        a = first + i * step
+        glow = 1 - abs(2 * i + 1 - wedges) / wedges if locked else ((i + 1) / wedges) ** 2.2
         out += (
             f'<path d="M{cx} {cy}L{at(a, face)}A{face:.2f} {face:.2f} 0 0 1 {at(a + step, face)}z" '
-            f'fill="{ION}" fill-opacity="{0.6 * ((i + 1) / wedges) ** 2.2:.3f}"/>'
+            f'fill="{ION}" fill-opacity="{0.6 * glow:.3f}"/>'
         )
     out += "</g>"
     out += (
@@ -229,12 +235,13 @@ def illustrations():
     alone = radar(160, 100, 88, -52) + dot(160, 100, 11, ION)
     alone += blip(194, 47, 6, 1) + blip(104, 74, 6, 0.5) + blip(182, 154, 6, 0.3)
 
-    transfer = waves(84, 100, ION, 20, 12, 12) + waves(236, 100, EMBER, 20, 12, 12)
-    transfer += "".join(
-        rect(x - s / 2, 100 - s / 2, s, s, s * 0.28, fill(INK))
-        for x, s in ((126, 9), (148, 12), (174, 15))
-    )
-    transfer += dot(84, 100, 13, ION) + dot(236, 100, 13, EMBER)
+    transfer = radar(160, 100, 88, -30, locked=True) + blip(221.5, 64.5, 9, 0.9)
+    for t, size in ((0.32, 7), (0.49, 9), (0.67, 11)):
+        x, y = 160 + 61.5 * t, 100 - 35.5 * t
+        transfer += rect(
+            round(x - size / 2, 2), round(y - size / 2, 2), size, size, round(size * 0.28, 2), fill(INK)
+        )
+    transfer += dot(160, 100, 11, ION)
 
     # Past transfers settle into strata, newest on top.
     history = ""

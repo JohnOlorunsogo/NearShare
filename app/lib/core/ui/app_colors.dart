@@ -67,9 +67,6 @@ class AppColors extends ThemeExtension<AppColors> {
   final Color danger;
   final Color dangerSoft;
 
-  /// Where two wavefronts cross.
-  Color get meet => isDark ? const Color(0xFFFFFFFF) : const Color(0xFF55507A);
-
   Color forDirection({required bool isSend}) => isSend ? self : peer;
   Color softForDirection({required bool isSend}) =>
       isSend ? selfSoft : peerSoft;

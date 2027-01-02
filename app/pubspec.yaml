@@ -80,9 +80,6 @@ flutter:
     - assets/animations/
     - assets/sounds/
 
-  shaders:
-    - shaders/wave_field.frag
-
 flutter_launcher_icons:
   android: true
   ios: true

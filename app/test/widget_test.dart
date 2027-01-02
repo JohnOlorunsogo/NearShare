@@ -16,6 +16,7 @@ import 'package:near_share/core/ui/app_components.dart';
 import 'package:near_share/core/ui/app_icons.dart';
 import 'package:near_share/core/ui/app_layout.dart';
 import 'package:near_share/core/ui/app_motion.dart';
+import 'package:near_share/core/ui/radar_link.dart';
 import 'package:near_share/core/ui/radar_scope.dart';
 import 'package:near_share/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -596,6 +597,7 @@ void main() {
 
       await tapText(tester, 'Send');
       expect(find.text('Sending to Pixel 9 Pro'), findsOneWidget);
+      expect(find.byType(RadarLink), findsOneWidget);
       // Progress that beat the reply to `sendFiles` is kept.
       expect(find.text('50%'), findsOneWidget);
     });

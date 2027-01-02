@@ -110,52 +110,21 @@ class _ScopePainter extends CustomPainter {
   /// How much of a turn the afterglow covers.
   static const _trail = 0.34;
 
-  static const _bezel = 14.0;
-
   @override
   void paint(Canvas canvas, Size size) {
     final radius = size.shortestSide / 2;
-    if (radius <= _bezel) return;
+    if (radius <= radarBezel) return;
     canvas
       ..save()
       ..translate(size.width / 2, size.height / 2);
-    final face = radius - _bezel;
+    final face = radius - radarBezel;
     final beam = _rest + sweep.value * _tau;
-    _paintFace(canvas, radius, face);
+    paintRadarDial(canvas, radius, colors);
     _paintBeam(canvas, face, beam);
     for (final blip in blips) {
       _paintBlip(canvas, blip * radius, face, beam);
     }
     canvas.restore();
-  }
-
-  /// The dial: range as shaded bands, and bearing ticks round the edge.
-  void _paintFace(Canvas canvas, double radius, double face) {
-    final dark = colors.isDark;
-    final outer = Color.lerp(colors.surface, colors.self, dark ? 0.05 : 0.10)!;
-    final inner = Color.lerp(colors.surface, colors.self, dark ? 0.26 : 0.30)!;
-    canvas.drawCircle(Offset.zero, radius, Paint()..color = colors.raised);
-    const bands = 4;
-    for (var n = 0; n < bands; n++) {
-      canvas.drawCircle(
-        Offset.zero,
-        face * (bands - n) / bands,
-        Paint()..color = Color.lerp(outer, inner, n / (bands - 1))!,
-      );
-    }
-
-    final tick = Paint()
-      ..strokeCap = StrokeCap.round
-      ..color = colors.inkMuted;
-    for (var deg = 0; deg < 360; deg += 6) {
-      final major = deg % 30 == 0;
-      final way = Offset.fromDirection(deg * math.pi / 180);
-      canvas.drawLine(
-        way * (radius - 4),
-        way * (radius - (major ? 10 : 7)),
-        tick..strokeWidth = major ? 2 : 1,
-      );
-    }
   }
 
   void _paintBeam(Canvas canvas, double face, double beam) {
@@ -190,27 +159,13 @@ class _ScopePainter extends CustomPainter {
 
   void _paintBlip(Canvas canvas, Offset at, double face, double beam) {
     final since = ((beam - at.direction) / _tau) % 1;
-    final flare = math.exp(-since * 4.5);
-    final reach = 46 + 26 * flare;
-    final bounds = Rect.fromCircle(center: at, radius: reach);
     canvas
       ..save()
       ..clipPath(
         Path()..addOval(Rect.fromCircle(center: Offset.zero, radius: face)),
-      )
-      ..drawCircle(
-        at,
-        reach,
-        Paint()
-          ..shader = RadialGradient(
-            stops: const [0.35, 1],
-            colors: [
-              colors.peer.withValues(alpha: 0.22 + 0.63 * flare),
-              colors.peer.withValues(alpha: 0),
-            ],
-          ).createShader(bounds),
-      )
-      ..restore();
+      );
+    paintRadarGlow(canvas, at, colors, flare: math.exp(-since * 4.5));
+    canvas.restore();
   }
 
   @override
@@ -218,4 +173,61 @@ class _ScopePainter extends CustomPainter {
       old.sweep != sweep ||
       old.colors != colors ||
       !listEquals(old.blips, blips);
+}
+
+/// Width of the dial's edge, which carries the ticks.
+const double radarBezel = 14;
+
+/// The dial round the origin: range as shaded bands, and bearing ticks round
+/// the edge.
+void paintRadarDial(Canvas canvas, double radius, AppColors colors) {
+  final face = radius - radarBezel;
+  final dark = colors.isDark;
+  final outer = Color.lerp(colors.surface, colors.self, dark ? 0.05 : 0.10)!;
+  final inner = Color.lerp(colors.surface, colors.self, dark ? 0.26 : 0.30)!;
+  canvas.drawCircle(Offset.zero, radius, Paint()..color = colors.raised);
+  const bands = 4;
+  for (var n = 0; n < bands; n++) {
+    canvas.drawCircle(
+      Offset.zero,
+      face * (bands - n) / bands,
+      Paint()..color = Color.lerp(outer, inner, n / (bands - 1))!,
+    );
+  }
+
+  final tick = Paint()
+    ..strokeCap = StrokeCap.round
+    ..color = colors.inkMuted;
+  for (var deg = 0; deg < 360; deg += 6) {
+    final major = deg % 30 == 0;
+    final way = Offset.fromDirection(deg * math.pi / 180);
+    canvas.drawLine(
+      way * (radius - 4),
+      way * (radius - (major ? 10 : 7)),
+      tick..strokeWidth = major ? 2 : 1,
+    );
+  }
+}
+
+/// The light round another device. [flare] is how strongly it lights up, from
+/// 0 to 1.
+void paintRadarGlow(
+  Canvas canvas,
+  Offset at,
+  AppColors colors, {
+  required double flare,
+}) {
+  final reach = 46 + 26 * flare;
+  canvas.drawCircle(
+    at,
+    reach,
+    Paint()
+      ..shader = RadialGradient(
+        stops: const [0.35, 1],
+        colors: [
+          colors.peer.withValues(alpha: 0.22 + 0.63 * flare),
+          colors.peer.withValues(alpha: 0),
+        ],
+      ).createShader(Rect.fromCircle(center: at, radius: reach)),
+  );
 }

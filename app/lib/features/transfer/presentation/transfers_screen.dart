@@ -11,7 +11,7 @@ import '../../../core/ui/app_components.dart';
 import '../../../core/ui/app_icons.dart';
 import '../../../core/ui/app_layout.dart';
 import '../../../core/ui/app_motion.dart';
-import '../../../core/ui/wave_field.dart';
+import '../../../core/ui/radar_link.dart';
 
 /// Transfers from this session: running ones first, then finished ones.
 class TransfersScreen extends ConsumerWidget {
@@ -104,7 +104,7 @@ class _RunningTransfer extends StatelessWidget {
         children: [
           SizedBox(height: 168, child: _ApproachStage(transfer: t)),
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -237,11 +237,12 @@ class _ApproachStage extends StatelessWidget {
           return Stack(
             children: [
               Positioned.fill(
-                child: WaveField(
-                  self: Offset(0.5 - gap, 0.5),
-                  peers: [Offset(0.5 + gap, 0.5)],
-                  spacing: 17,
-                  phase: t * 14,
+                child: RadarLink(
+                  self: Offset((0.5 - gap) * box.maxWidth, box.maxHeight / 2),
+                  peer: Offset((0.5 + gap) * box.maxWidth, box.maxHeight / 2),
+                  isSend: transfer.isSend,
+                  progress: t,
+                  clearance: disc / 2,
                 ),
               ),
               node(self: true),
